@@ -4,7 +4,9 @@ Revision history for PDL::IO::Zarr
     - Sharding (sharding_indexed): read only the inner chunks a range needs, using the shard
       index at the end or the start; write with shards => [...], index_location, index_crc32c.
     - shard_dims; hdr->{zarr}{shards}. chunk_dims is the inner chunk of a sharded array.
-    - tools/zarr_pdl_check.pl write --shard-sec.
+    - gzip chunks are decompressed with Compress::Zlib::memGunzip (faster than IO::Uncompress::Gunzip).
+    - tools/zarr_pdl_check.pl write --shard-sec; window reads are timed from opening the array.
+    - tools/hdf5_reference_check.py and tools/zarr_hdf5_compare.pl: the same data in HDF5.
 
 0.01  2026-12-09
     - First version: rzarr, wzarr, PDL::IO::Zarr->open / read / write (Zarr format 3).

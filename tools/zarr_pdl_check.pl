@@ -65,13 +65,13 @@ if ($cmd eq 'read') {
     my $ok_all = (($all->dims == $x->dims) && ($all == $x)->min->sclr) ? 1 : 0;
     my @tw;
     for (1 .. ($o{repeat} // 5)) {
-        $t = time;
-        my $g = $z->read($win);
+        $t = time;    # 開くところから(hdf5_reference_check.py・zarr_hdf5_compare.pl と同じ条件)
+        my $g = PDL::IO::Zarr->open($zp)->read($win);
         push @tw, time - $t;
         $ok_all &&= (($g == $x->slice($win))->min->sclr ? 1 : 0);
     }
     @tw = sort { $a <=> $b } @tw;
-    printf "full read %.2f s (%.1f MB)  30 s window [%s] read %.2f ms (median of %d)  equal=%s\n",
+    printf "full read %.2f s (%.1f MB)  30 s window [%s] open+read %.2f ms (median of %d)  equal=%s\n",
         $tf, $x->nelem * PDL::Core::howbig($x->get_datatype) / 1e6, $win, 1e3 * $tw[@tw / 2], scalar @tw,
         $ok_all ? 'True' : 'False';
     exit($ok_all ? 0 : 1);

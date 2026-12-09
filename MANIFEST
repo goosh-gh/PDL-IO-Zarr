@@ -368,7 +368,9 @@ t/data/zstd_checksum.zarr/c/2/1
 t/data/zstd_checksum.zarr/c/2/2
 t/data/zstd_checksum.zarr/zarr.json
 t/zarr_python_check.py
+tools/hdf5_reference_check.py
 tools/make_zarr_fixtures.py
 tools/make_zarr_testdata_eeg.pl
+tools/zarr_hdf5_compare.pl
 tools/zarr_pdl_check.pl
 tools/zarr_reference_check.py

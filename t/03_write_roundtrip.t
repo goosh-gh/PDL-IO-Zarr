@@ -125,6 +125,19 @@ for my $t (qw(sbyte byte short ushort long ulong longlong ulonglong float double
     open my $fh, '+<:raw', $f or die $!;
     seek $fh, 3, 0; print {$fh} "\xFF"; close $fh;
     throws_ok { rzarr($p) } qr/crc32c mismatch/, 'corrupted chunk is detected by crc32c';
+
+    # gzip だけでも、本体・末尾の CRC の破損と、途中で切れたチャンクは検出される
+    my $q = "$tmp/gz_bad.zarr";
+    wzarr(short(sequence(4, 400) % 97), $q, chunks => [4, 400], compressor => 'gzip');
+    my $g = "$q/c/0/0";
+    my $raw = do { local $/; open my $gh, '<:raw', $g or die; <$gh> };
+    for my $case (['body', sub { substr($_[0], 20, 1) ^= "\xFF" }], ['trailer crc', sub { substr($_[0], -8, 1) ^= "\x01" }],
+                  ['truncated', sub { substr($_[0], -10) = '' }]) {
+        my $bad = $raw;
+        $case->[1]->($bad);
+        open my $gh, '>:raw', $g or die; print {$gh} $bad; close $gh;
+        throws_ok { rzarr($q) } qr/gzip/, "corrupted gzip chunk is detected ($case->[0])";
+    }
 }
 
 # シャード: 全型 × いくつかのコーデック、端の欠けたシャード(配列の外の内側のチャンクは空)

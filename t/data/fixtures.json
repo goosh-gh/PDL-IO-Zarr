@@ -1,0 +1,735 @@
+{
+ "zarr_python": "3.4.2",
+ "cases": [
+  {
+   "name": "dtype_bool",
+   "dtype": "bool",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": false,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "dtype_int8",
+   "dtype": "int8",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "dtype_uint8",
+   "dtype": "uint8",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "dtype_int16",
+   "dtype": "int16",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "dtype_uint16",
+   "dtype": "uint16",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "dtype_int32",
+   "dtype": "int32",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "dtype_uint32",
+   "dtype": "uint32",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "dtype_int64",
+   "dtype": "int64",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "dtype_uint64",
+   "dtype": "uint64",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "dtype_float32",
+   "dtype": "float32",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0.0,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "dtype_float64",
+   "dtype": "float64",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0.0,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "dtype_complex64",
+   "dtype": "complex64",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": [
+    0.0,
+    0.0
+   ],
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "dtype_complex128",
+   "dtype": "complex128",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": [
+    0.0,
+    0.0
+   ],
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "gzip",
+   "dtype": "int16",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes",
+    "gzip"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "zstd",
+   "dtype": "int16",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes",
+    "zstd"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "zstd_checksum",
+   "dtype": "int16",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes",
+    "zstd"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "crc32c",
+   "dtype": "int16",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes",
+    "crc32c"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "gzip_crc32c",
+   "dtype": "int16",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes",
+    "gzip",
+    "crc32c"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "big_endian",
+   "dtype": "int16",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "big_endian_f64_zstd",
+   "dtype": "float64",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0.0,
+   "codecs": [
+    "bytes",
+    "zstd"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "big_endian_c128",
+   "dtype": "complex128",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": [
+    0.0,
+    0.0
+   ],
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "transpose",
+   "dtype": "int16",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "transpose",
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "transpose_big_gzip",
+   "dtype": "int16",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "transpose",
+    "bytes",
+    "gzip"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "nd3",
+   "dtype": "int32",
+   "shape": [
+    4,
+    5,
+    6
+   ],
+   "chunks": [
+    3,
+    2,
+    4
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "nd3_transpose",
+   "dtype": "int32",
+   "shape": [
+    4,
+    5,
+    6
+   ],
+   "chunks": [
+    3,
+    2,
+    4
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "transpose",
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "nd1",
+   "dtype": "float32",
+   "shape": [
+    11
+   ],
+   "chunks": [
+    4
+   ],
+   "fill_value": 0.0,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "key_v2",
+   "dtype": "int16",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "v2",
+    "configuration": {
+     "separator": "."
+    }
+   }
+  },
+  {
+   "name": "key_default_dot",
+   "dtype": "int16",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "."
+    }
+   }
+  },
+  {
+   "name": "fill_int16",
+   "dtype": "int16",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": -7,
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "fill_f32_nan",
+   "dtype": "float32",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": "NaN",
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "fill_c64",
+   "dtype": "complex64",
+   "shape": [
+    7,
+    5
+   ],
+   "chunks": [
+    3,
+    2
+   ],
+   "fill_value": [
+    1.5,
+    -2.0
+   ],
+   "codecs": [
+    "bytes"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  },
+  {
+   "name": "eeg_like",
+   "dtype": "int16",
+   "shape": [
+    1003,
+    4
+   ],
+   "chunks": [
+    250,
+    4
+   ],
+   "fill_value": 0,
+   "codecs": [
+    "bytes",
+    "gzip"
+   ],
+   "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+     "separator": "/"
+    }
+   }
+  }
+ ]
+}

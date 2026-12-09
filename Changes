@@ -1,0 +1,4 @@
+Revision history for PDL::IO::Zarr
+
+0.01  2026-12-09
+    - First version: rzarr, wzarr, PDL::IO::Zarr->open / read / write (Zarr format 3).

@@ -32,15 +32,43 @@ my $have_zstd = PDL::IO::Zarr::Codec::have_zstd();
 for my $c (@{ $fx->{cases} }) {
     my $n = $c->{name};
   SKIP: {
-        skip "$n: Compress::Stream::Zstd is not installed", 3
-            if !$have_zstd && grep { $_ eq 'zstd' } @{ $c->{codecs} };
+        my @codecs = (@{ $c->{codecs} }, @{ $c->{inner_codecs} // [] });
+        skip "$n: Compress::Stream::Zstd is not installed", 4
+            if !$have_zstd && grep { $_ eq 'zstd' } @codecs;
         my $got = rzarr("$dir/$n.zarr");
         my $exp = expected($c);
-        is_pdl($got, $exp, { atol => 0, rtol => 0, test_name => "$n: values (" . join('+', @{ $c->{codecs} }) . ")" });
+        is_pdl($got, $exp, { atol => 0, rtol => 0, test_name => "$n: values (" . join('+', @codecs) . ")" });
         is_deeply([$got->dims], [reverse @{ $c->{shape} }], "$n: dims are the reversed shape");
         my $z = PDL::IO::Zarr->open("$dir/$n.zarr");
         is_deeply([$z->chunk_dims], [reverse @{ $c->{chunks} }], "$n: chunk dims");
+        is_deeply([$z->shard_dims], [reverse @{ $c->{shards} // [] }], "$n: shard dims");
     }
+}
+
+# シャード: 内側のチャンクやシャードの境目をまたぐ窓を、全体を読んで切ったものと比べる
+for my $c (grep { $_->{shards} } @{ $fx->{cases} }) {
+    my $n = $c->{name};
+  SKIP: {
+        skip "$n: Compress::Stream::Zstd is not installed", 1
+            if !$have_zstd && grep { $_ eq 'zstd' } @{ $c->{inner_codecs} };
+        my $exp = expected($c);
+        my @d = $exp->dims;
+        # 各次元で 1 から 最後-1 まで(両端の 1 要素ずつを落とす)
+        my $spec = join ',', map { $_ > 2 ? '1:' . ($_ - 2) : ':' } @d;
+        is_pdl(rzarr("$dir/$n.zarr", $spec), $exp->slice($spec)->sever,
+               { atol => 0, rtol => 0, test_name => "$n: window $spec" });
+    }
+}
+{
+    my $exp = expected((grep { $_->{name} eq 'shard_eeg' } @{ $fx->{cases} })[0]);
+    is_pdl(rzarr("$dir/shard_eeg.zarr", ':,490:760'), $exp->slice(':,490:760')->sever,
+           { atol => 0, rtol => 0, test_name => 'shard_eeg: window across a shard boundary (500)' });
+    is_pdl(rzarr("$dir/shard_eeg.zarr", '(2),1000:'), $exp->slice('(2),1000:')->sever,
+           { atol => 0, rtol => 0, test_name => 'shard_eeg: one channel, last partial shard' });
+    is_deeply(rzarr("$dir/shard_eeg.zarr", '0,0')->hdr->{zarr}{shards}, [4, 500], 'hdr shards in PDL order');
+    my $sf = rzarr("$dir/shard_fill.zarr");
+    is($sf->at(5, 0), -7.5, 'shard_fill: empty inner chunk reads as fill_value');
+    ok(!-e "$dir/shard_fill.zarr/c/0/1" && $sf->at(7, 0) == -7.5, 'shard_fill: missing shard file reads as fill_value');
 }
 
 # 脳波らしい配列: dimension_names・attributes が PDL の次元の順で戻る

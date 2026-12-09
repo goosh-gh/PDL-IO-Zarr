@@ -8,7 +8,7 @@ use warnings;
 use Carp qw(croak);
 use JSON::PP ();
 
-our $VERSION = '0.01';
+our $VERSION = '0.02';
 
 # data_type => [PDL の型の名前, 1 要素のバイト数, 成分の数(複素数は 2)]
 our %DTYPE = (

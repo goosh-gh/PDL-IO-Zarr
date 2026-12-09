@@ -18,7 +18,7 @@ PDL::IO::Zarr のテスト(t/)で読む小さな Zarr v3 の配列を、Python �
 import argparse, json, os, shutil
 import numpy as np
 import zarr
-from zarr.codecs import BytesCodec, GzipCodec, ZstdCodec, Crc32cCodec, TransposeCodec
+from zarr.codecs import BytesCodec, GzipCodec, ZstdCodec, Crc32cCodec, TransposeCodec, ShardingCodec
 
 ALL_DTYPES = ['bool', 'int8', 'uint8', 'int16', 'uint16', 'int32', 'uint32',
               'int64', 'uint64', 'float32', 'float64', 'complex64', 'complex128']
@@ -60,9 +60,16 @@ def make(out, name, x, chunks, cases, desc, **kw):
     with open(os.path.join(out, name + '.raw'), 'wb') as f:
         f.write(got.astype(got.dtype.newbyteorder('<')).tobytes())
     meta = json.load(open(os.path.join(path, 'zarr.json')))
-    cases.append(dict(name=name, dtype=str(x.dtype), shape=list(x.shape), chunks=list(chunks),
-                      fill_value=meta['fill_value'], codecs=[c['name'] for c in meta['codecs']],
-                      chunk_key_encoding=meta['chunk_key_encoding'], **desc))
+    codecs = [c['name'] for c in meta['codecs']]
+    case = dict(name=name, dtype=str(x.dtype), shape=list(x.shape), chunks=list(chunks))
+    if codecs == ['sharding_indexed']:
+        # シャード: chunks は内側のチャンク、shards は chunk_grid の形(zarr-python が書いた zarr.json から取る)
+        sc = meta['codecs'][0]['configuration']
+        case.update(chunks=list(sc['chunk_shape']), shards=list(meta['chunk_grid']['configuration']['chunk_shape']),
+                    inner_codecs=[c['name'] for c in sc['codecs']], index_location=sc.get('index_location', 'end'),
+                    index_codecs=[c['name'] for c in sc.get('index_codecs', [])])
+    case.update(fill_value=meta['fill_value'], codecs=codecs, chunk_key_encoding=meta['chunk_key_encoding'], **desc)
+    cases.append(case)
 
 
 def main():
@@ -113,6 +120,23 @@ def main():
     eeg = sample('int16', (1003, 4))
     make(out, 'eeg_like', eeg, (250, 4), cases, {}, dimension_names=('time', 'channel'),
          attributes={'sampling_rate_hz': 500, 'units': 'uV'}, compressors=GzipCodec(level=1), filters=None)
+
+    # シャード(sharding_indexed)。端のシャードには配列の外に出る内側のチャンク(空)がある
+    make(out, 'shard_gzip', x16, (2, 2), cases, {}, shards=(4, 4), compressors=GzipCodec(level=1), filters=None)
+    # インデックスを先頭に、インデックスの crc32c なし、内側に転置とビッグエンディアン
+    make(out, 'shard_start', sample('int16', (9, 6)), (9, 6), cases, {},
+         serializer=ShardingCodec(chunk_shape=(3, 2), index_location='start',
+                                  codecs=[TransposeCodec(order=(1, 0)), BytesCodec(endian='big')],
+                                  index_codecs=[BytesCodec(endian='little')]), compressors=None, filters=None)
+    # 3 次元・シャードあたりの内側のチャンクの数が次元ごとに違う(通し番号の向きの取り違えを落とす)
+    make(out, 'shard_nd3', x3, (2, 1, 3), cases, {}, shards=(4, 3, 6), compressors=None, filters=None)
+    # 一部だけ書く: fill だけの内側のチャンクは空、全部が空のシャードはファイルが無い
+    make(out, 'shard_fill', sample('float64', (9, 10)), (2, 3), cases, {'region': [[(0, 2), (0, 3)], [(5, 9), (7, 10)]]},
+         shards=(4, 6), fill_value=-7.5, compressors=None, filters=None)
+    make(out, 'shard_zstd_crc', x16, (2, 2), cases, {}, shards=(4, 4),
+         compressors=[ZstdCodec(level=1, checksum=True), Crc32cCodec()], filters=None)
+    make(out, 'shard_eeg', eeg, (250, 4), cases, {}, shards=(500, 4), dimension_names=('time', 'channel'),
+         compressors=GzipCodec(level=1), filters=None)
 
     with open(os.path.join(out, 'fixtures.json'), 'w') as f:
         json.dump(dict(zarr_python=zarr.__version__, cases=cases), f, indent=1)

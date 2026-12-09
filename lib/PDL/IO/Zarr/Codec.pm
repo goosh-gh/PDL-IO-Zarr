@@ -10,7 +10,7 @@ use Carp qw(croak);
 use IO::Compress::Gzip qw(gzip $GzipError);
 use IO::Uncompress::Gunzip qw(gunzip $GunzipError);
 
-our $VERSION = '0.01';
+our $VERSION = '0.02';
 
 my %AA = map { $_ => 1 } qw(transpose);
 my %AB = map { $_ => 1 } qw(bytes);
@@ -49,7 +49,7 @@ sub split_codecs {
             croak "$where: bytes-to-bytes codec '$n' before the array-to-bytes codec" unless $ab;
             push @bb, $c;
         } elsif ($n eq 'sharding_indexed') {
-            croak "$where: sharding (sharding_indexed) is not supported yet";
+            croak "$where: sharding_indexed must be the only codec of the array (nested sharding is not supported)";
         } else {
             croak "$where: codec '$n' is not supported";
         }
@@ -58,6 +58,79 @@ sub split_codecs {
     croak "$where: codec 'zstd' needs Compress::Stream::Zstd (with IO::Compress::Zstd)"
         if grep { $_->{name} eq 'zstd' } @bb and !have_zstd();
     return (\@aa, $ab, \@bb);
+}
+
+# sharding(\@codecs, \@shard_shape) -> 検査済みのハッシュ。codecs が sharding_indexed 1 個でなければ undef
+#   chunk_shape(内側のチャンクの形、C 順)、per(シャードあたりの内側のチャンクの数、C 順)、n(その積)、
+#   codecs(内側のチャンクのコーデック、zarr.json の配列のまま)、index_bb(インデックスのバイト列 → バイト列)、
+#   index_endian、index_size(符号化したインデックスのバイト数)、index_at_end(1 か 0)
+# 仕様: シャードの形は内側のチャンクの形で割り切れる。インデックスは (per..., 2) の uint64(offset, nbytes)で、
+# 空のチャンクは両方 2^64-1。index_codecs の出力の長さは決まっていなければならない(bytes と crc32c だけを受け付ける)
+sub sharding {
+    my ($codecs, $shard_shape, $where) = @_;
+    $where //= 'zarr.json';
+    my @sh = grep { $_->{name} eq 'sharding_indexed' } @$codecs;
+    return undef unless @sh;
+    croak "$where: sharding_indexed must be the only codec of the array (other codecs around it are not supported)"
+        unless @$codecs == 1;
+    my $cf = $sh[0]{configuration} // {};
+    my $cs = $cf->{chunk_shape};
+    croak "$where: sharding_indexed needs chunk_shape with " . @$shard_shape . " positive integers"
+        unless ref($cs) eq 'ARRAY' && @$cs == @$shard_shape && !grep { !defined || ref || !/^\d+$/ || $_ == 0 } @$cs;
+    my @per;
+    for my $d (0 .. $#$cs) {
+        croak "$where: shard shape [@$shard_shape] is not divisible by the inner chunk shape [@$cs]"
+            if $shard_shape->[$d] % $cs->[$d];
+        push @per, $shard_shape->[$d] / $cs->[$d];
+    }
+    my $n = 1; $n *= $_ for @per;
+    my $inner = $cf->{codecs};
+    croak "$where: sharding_indexed needs a non-empty codecs list" unless ref($inner) eq 'ARRAY' && @$inner;
+    for my $c (@$inner) {
+        croak "$where: each inner codec must be an object with a name" unless ref($c) eq 'HASH' && defined $c->{name};
+    }
+    my $ic = $cf->{index_codecs} // [{ name => 'bytes', configuration => { endian => 'little' } }, { name => 'crc32c' }];
+    croak "$where: index_codecs must be a list" unless ref($ic) eq 'ARRAY' && @$ic;
+    croak "$where: index_codecs must start with 'bytes'" unless ref($ic->[0]) eq 'HASH' && ($ic->[0]{name} // '') eq 'bytes';
+    my $ie = ($ic->[0]{configuration} // {})->{endian} // 'little';
+    croak "$where: index bytes endian '$ie' is not 'little' or 'big'" unless $ie eq 'little' || $ie eq 'big';
+    my @ibb = @$ic[1 .. $#$ic];
+    my $isize = 16 * $n;
+    for my $c (@ibb) {
+        my $nm = ref($c) eq 'HASH' ? ($c->{name} // '') : '';
+        croak "$where: index codec '$nm' is not supported (only bytes and crc32c)" unless $nm eq 'crc32c';
+        $isize += 4;
+    }
+    my $loc = $cf->{index_location} // 'end';
+    croak "$where: index_location '$loc' is not 'start' or 'end'" unless $loc eq 'start' || $loc eq 'end';
+    return { chunk_shape => [@$cs], per => \@per, n => $n, codecs => $inner,
+             index_bb => \@ibb, index_endian => $ie, index_size => $isize, index_at_end => ($loc eq 'end' ? 1 : 0) };
+}
+
+our $EMPTY = 18446744073709551615;    # 2^64-1: 空の内側のチャンク
+
+# decode_index($sh, $bytes) -> [offset, nbytes, offset, nbytes, ...](内側のチャンクの C 順)。
+# 空のチャンクは offset が undef
+sub decode_index {
+    my ($sh, $s, $where) = @_;
+    croak "$where: shard index has " . length($s) . " bytes, expected $sh->{index_size}"
+        unless length($s) == $sh->{index_size};
+    $s = decode_bytes($sh->{index_bb}, $s, "$where (shard index)");
+    my @v = unpack($sh->{index_endian} eq 'little' ? 'Q<*' : 'Q>*', $s);
+    for (my $i = 0; $i < @v; $i += 2) {
+        if ($v[$i] == $EMPTY && $v[$i + 1] == $EMPTY) { $v[$i] = undef }
+    }
+    return \@v;
+}
+
+# encode_index($sh, \@pairs) -> バイト列。@pairs は decode_index と同じ形(空は undef)
+sub encode_index {
+    my ($sh, $v) = @_;
+    my @w = @$v;
+    for (my $i = 0; $i < @w; $i += 2) {
+        @w[$i, $i + 1] = ($EMPTY, $EMPTY) unless defined $w[$i];
+    }
+    return encode_bytes($sh->{index_bb}, pack($sh->{index_endian} eq 'little' ? 'Q<*' : 'Q>*', @w));
 }
 
 # decode_bytes(\@bb, $bytes) -> $bytes。@bb は zarr.json の順(書くときの順)で渡し、逆順に戻す

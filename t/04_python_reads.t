@@ -49,6 +49,17 @@ add('eeg', $s, chunks => [4, 250], compressor => 'gzip', dimension_names => ['ch
     attributes => { sampling_rate_hz => 500 }, _extra => { window => [240, 760], dimension_names => ['time', 'channel'] });
 add('fill_skip', zeroes(float, 4, 9) + 1.25, chunks => [2, 2], fill_value => 1.25, skip_fill_chunks => 1, compressor => 'none');
 add('crc32c', $s, chunks => [4, 250], compressor => 'gzip', crc32c => 1) unless $need_crc;
+# シャード(既定のインデックスは bytes + crc32c なので、Python 側に crc32c が要る)
+unless ($need_crc) {
+    add('shard', $s, chunks => [4, 100], shards => [4, 400], compressor => 'gzip',
+        _extra => { window => [350, 850] });
+    add('shard_start_big_transpose', $s, chunks => [2, 100], shards => [4, 300], compressor => 'none',
+        endian => 'big', transpose => [1, 0], index_location => 'start');
+    add('shard_nd3', long(sequence(6, 5, 4)), chunks => [3, 1, 2], shards => [6, 3, 4], compressor => 'gzip');
+    add('shard_skip', do { my $y = zeroes(float, 4, 900) - 1; $y->slice(':,410:420') .= 3; $y },
+        chunks => [4, 100], shards => [4, 400], fill_value => -1, skip_fill_chunks => 1, compressor => 'none');
+}
+add('shard_no_index_crc', $s, chunks => [4, 100], shards => [4, 400], compressor => 'gzip', index_crc32c => 0);
 if ($have_zstd) {
     add('zstd', $s, chunks => [4, 250], compressor => 'zstd');
     add('zstd_checksum', $s, chunks => [4, 250], compressor => 'zstd', level => 3, checksum => 1);
@@ -65,6 +76,6 @@ for my $c (@man) {
     my $r = $res{ $c->{name} };
     ok($r && $r->[0] eq 'ok', "python zarr $v reads $c->{name}") or diag($r ? $r->[1] : join("\n", @out));
 }
-note('crc32c case skipped: Python package crc32c is missing') if $need_crc;
+note('crc32c and shard cases skipped: Python package crc32c is missing') if $need_crc;
 note('zstd cases skipped: Compress::Stream::Zstd is missing') unless $have_zstd;
 done_testing;

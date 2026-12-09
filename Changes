@@ -1,4 +1,10 @@
 Revision history for PDL::IO::Zarr
 
+0.02  2026-12-09
+    - Sharding (sharding_indexed): read only the inner chunks a range needs, using the shard
+      index at the end or the start; write with shards => [...], index_location, index_crc32c.
+    - shard_dims; hdr->{zarr}{shards}. chunk_dims is the inner chunk of a sharded array.
+    - tools/zarr_pdl_check.pl write --shard-sec.
+
 0.01  2026-12-09
     - First version: rzarr, wzarr, PDL::IO::Zarr->open / read / write (Zarr format 3).

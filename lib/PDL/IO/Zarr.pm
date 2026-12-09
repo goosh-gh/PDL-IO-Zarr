@@ -21,7 +21,7 @@ use PDL::IO::Zarr::Codec;
 use PDL::IO::Zarr::Store;
 use Exporter 'import';
 
-our $VERSION = '0.01';
+our $VERSION = '0.02';
 our @EXPORT_OK = qw(rzarr wzarr);
 our %EXPORT_TAGS = (Func => \@EXPORT_OK);
 
@@ -41,12 +41,21 @@ sub open {
     my $text = $store->get('zarr.json');
     croak "$path: no zarr.json (not a Zarr v3 array)" unless defined $text;
     my $m = PDL::IO::Zarr::Meta::parse($text, "$path/zarr.json");
-    my ($aa, $ab, $bb) = PDL::IO::Zarr::Codec::split_codecs($m->{codecs}, "$path/zarr.json");
-    my $self = bless { path => $path, store => $store, meta => $m,
-                       aa => $aa, ab => $ab, bb => $bb }, $class;
-    $self->{endian} = $self->_bytes_endian($ab);
-    $self->{fill} = PDL::IO::Zarr::Meta::decode_fill($m, "$path/zarr.json");
+    my $self = bless { path => $path, store => $store, meta => $m }, $class;
+    $self->_setup("$path/zarr.json");
     return $self;
+}
+
+# コーデックを振り分ける。シャード(sharding_indexed)のときは、内側のチャンクを読み書きの単位(cshape)にする
+sub _setup {
+    my ($self, $where) = @_;
+    my $m = $self->{meta};
+    my $sh = PDL::IO::Zarr::Codec::sharding($m->{codecs}, $m->{chunk_shape}, $where);
+    $self->{shard} = $sh;
+    $self->{cshape} = $sh ? $sh->{chunk_shape} : $m->{chunk_shape};
+    @{$self}{qw(aa ab bb)} = PDL::IO::Zarr::Codec::split_codecs($sh ? $sh->{codecs} : $m->{codecs}, $where);
+    $self->{endian} = $self->_bytes_endian($self->{ab});
+    $self->{fill} = PDL::IO::Zarr::Meta::decode_fill($m, $where);
 }
 
 sub _bytes_endian {
@@ -63,7 +72,8 @@ sub _bytes_endian {
 
 # PDL の次元の順
 sub dims            { reverse @{ $_[0]{meta}{shape} } }
-sub chunk_dims      { reverse @{ $_[0]{meta}{chunk_shape} } }
+sub chunk_dims      { reverse @{ $_[0]{cshape} } }    # シャードのときは内側のチャンク
+sub shard_dims      { $_[0]{shard} ? reverse(@{ $_[0]{meta}{chunk_shape} }) : () }
 sub dimension_names { my $d = $_[0]{meta}{dimension_names}; $d ? reverse(@$d) : () }
 sub type            { _type($_[0]{meta}{pdl_type}) }
 sub data_type       { $_[0]{meta}{data_type} }
@@ -125,10 +135,12 @@ sub read {
     my @pc = $self->chunk_dims;
     my $nd = @pc;
     my $out = $self->_filled($m->{pdl_type}, map { $_->[1] - $_->[0] + 1 } @$r);
+    delete $self->{_shard_cache};
 
     if ($nd == 0) {    # 0 次元
         my $c = $self->_read_chunk([]);
         $out .= $c if defined $c;
+        delete $self->{_shard_cache};
         return $out;
     }
     # PDL の次元ごとのチャンクの添字の範囲
@@ -157,6 +169,7 @@ sub read {
         }
         last if $d == $nd;
     }
+    delete $self->{_shard_cache};    # シャードのファイルを閉じる
     if (@$drop) {
         my %dr = map { $_ => 1 } @$drop;
         $out = $out->slice(join ',', map { $dr{$_} ? '(0)' : ':' } 0 .. $nd - 1)->sever;
@@ -194,14 +207,12 @@ sub _scalar {
 sub _read_chunk {
     my ($self, $pidx) = @_;
     my $m = $self->{meta};
-    my $key = PDL::IO::Zarr::Meta::chunk_key($m, reverse @$pidx);
-    my $bytes = $self->{store}->get($key);
+    my ($bytes, $where) = $self->_chunk_bytes($pidx);
     return undef unless defined $bytes;
-    my $where = "$self->{path}/$key";
     $bytes = PDL::IO::Zarr::Codec::decode_bytes($self->{bb}, $bytes, $where);
 
     # 配列 → 配列 の各段の形(C 順)
-    my @shapes = ([@{ $m->{chunk_shape} }]);
+    my @shapes = ([@{ $self->{cshape} }]);
     my @orders;
     for my $c (@{ $self->{aa} }) {
         my $o = _transpose_order($c, scalar @{ $shapes[-1] }, $where);
@@ -222,6 +233,44 @@ sub _read_chunk {
         $p = $p->reorder(@perm);
     }
     return $p;
+}
+
+# チャンク(PDL の次元の順の添字)の符号化されたバイト列と、エラー表示用の場所。無ければ (undef, 場所)
+# シャードのときは、シャードのインデックスを読み(直前と同じシャードなら使い回す)、その内側のチャンクの範囲だけを読む
+sub _chunk_bytes {
+    my ($self, $pidx) = @_;
+    my $m = $self->{meta};
+    my $sh = $self->{shard};
+    unless ($sh) {
+        my $key = PDL::IO::Zarr::Meta::chunk_key($m, reverse @$pidx);
+        return ($self->{store}->get($key), "$self->{path}/$key");
+    }
+    my @per = reverse @{ $sh->{per} };    # PDL の次元の順
+    my @sidx;
+    my ($lin, $stride) = (0, 1);
+    for my $d (0 .. $#$pidx) {            # 内側のチャンクの C 順の通し番号: PDL の dim 0 が一番速く回る
+        my $s = int($pidx->[$d] / $per[$d]);
+        push @sidx, $s;
+        $lin += ($pidx->[$d] - $s * $per[$d]) * $stride;
+        $stride *= $per[$d];
+    }
+    my $key = PDL::IO::Zarr::Meta::chunk_key($m, reverse @sidx);
+    my $where = "$self->{path}/$key";
+    my $c = $self->{_shard_cache};
+    unless ($c && $c->{key} eq $key) {
+        my $rd = $self->{store}->reader($key);
+        $c = $self->{_shard_cache} = { key => $key, reader => $rd };
+        if ($rd) {
+            my $isz = $sh->{index_size};
+            croak "$where: shard has " . $rd->size . " bytes, less than its index ($isz)" if $rd->size < $isz;
+            my $ib = $rd->read_at($sh->{index_at_end} ? $rd->size - $isz : 0, $isz);
+            $c->{index} = PDL::IO::Zarr::Codec::decode_index($sh, $ib, $where);
+        }
+    }
+    return (undef, $where) unless $c->{reader};
+    my ($off, $nb) = @{ $c->{index} }[2 * $lin, 2 * $lin + 1];
+    return (undef, $where) unless defined $off;
+    return ($c->{reader}->read_at($off, $nb), "$where (inner chunk $lin)");
 }
 
 sub _transpose_order {
@@ -278,8 +327,9 @@ my %COMPRESSOR = (
 sub write {
     my ($class, $x, $path, %o) = @_;
     croak "write: first argument must be an ndarray" unless ref($x) && eval { $x->isa('PDL') };
-    my %known = map { $_ => 1 } qw(chunks compressor level checksum crc32c endian transpose codecs
-                                   fill_value dimension_names attributes overwrite skip_fill_chunks data_type);
+    my %known = map { $_ => 1 } qw(chunks shards index_location index_crc32c compressor level checksum crc32c
+                                   endian transpose codecs fill_value dimension_names attributes overwrite
+                                   skip_fill_chunks data_type);
     for (keys %o) { croak "write: unknown option '$_'" unless $known{$_} }
 
     my @pd = $x->dims;
@@ -295,12 +345,25 @@ sub write {
     for (0 .. $nd - 1) {
         croak "write: chunks must be positive integers" unless $pc[$_] =~ /^\d+$/ && $pc[$_] > 0;
     }
+    my @ps;
+    if (defined $o{shards}) {
+        croak "write: shards must be an array ref" unless ref($o{shards}) eq 'ARRAY';
+        @ps = @{ $o{shards} };
+        croak "write: shards has " . @ps . " entries, the ndarray has $nd dims" unless @ps == $nd;
+        for (0 .. $nd - 1) {
+            croak "write: shards must be positive integers" unless $ps[$_] =~ /^\d+$/ && $ps[$_] > 0;
+            croak "write: shards [@ps] must be multiples of chunks [@pc] in every dim" if $ps[$_] % $pc[$_];
+        }
+    } else {
+        croak "write: index_location and index_crc32c need shards"
+            if defined $o{index_location} || defined $o{index_crc32c};
+    }
 
     my $endian = $o{endian} // 'little';
     croak "write: endian must be 'little' or 'big'" unless $endian eq 'little' || $endian eq 'big';
     my @codecs;
     if ($o{codecs}) {
-        @codecs = @{ $o{codecs} };
+        @codecs = @{ $o{codecs} };    # シャードのときは内側のチャンクのコーデック
     } else {
         if ($o{transpose}) {
             croak "write: transpose must be a list of $nd C-order axes" unless ref($o{transpose}) eq 'ARRAY';
@@ -314,6 +377,17 @@ sub write {
         }
         push @codecs, { name => 'crc32c' } if $o{crc32c};
     }
+    my @grid = @pc;    # zarr.json の chunk_grid(シャードのときはシャードの形)
+    if (@ps) {
+        my $loc = $o{index_location} // 'end';
+        croak "write: index_location must be 'end' or 'start'" unless $loc eq 'end' || $loc eq 'start';
+        my @ic = ({ name => 'bytes', configuration => { endian => 'little' } });
+        push @ic, { name => 'crc32c' } if $o{index_crc32c} // 1;
+        @codecs = ({ name => 'sharding_indexed', configuration => {
+            chunk_shape => [map { 0 + $_ } reverse @pc], codecs => [@codecs], index_codecs => \@ic,
+            index_location => $loc } });
+        @grid = @ps;
+    }
     my $dn = $o{dimension_names};
     croak "write: dimension_names has the wrong length" if $dn && @$dn != $nd;
 
@@ -323,60 +397,101 @@ sub write {
         $store->clear_array;
     }
     my $json = PDL::IO::Zarr::Meta::to_json(
-        shape => [reverse @pd], chunk_shape => [reverse @pc], data_type => $dt,
+        shape => [reverse @pd], chunk_shape => [reverse @grid], data_type => $dt,
         fill_value => $o{fill_value} // 0, codecs => \@codecs,
         attributes => $o{attributes}, dimension_names => $dn ? [reverse @$dn] : undef,
     );
     # 書いたものを読む側と同じ経路で検査し、その結果で書く
     my $m = PDL::IO::Zarr::Meta::parse($json, "$path/zarr.json");
-    my ($aa, $ab, $bb) = PDL::IO::Zarr::Codec::split_codecs($m->{codecs}, "$path/zarr.json");
-    my $self = bless { path => $path, store => $store, meta => $m, aa => $aa, ab => $ab, bb => $bb }, $class;
-    $self->{endian} = $self->_bytes_endian($ab);
-    $self->{fill} = PDL::IO::Zarr::Meta::decode_fill($m, "$path/zarr.json");
+    my $self = bless { path => $path, store => $store, meta => $m }, $class;
+    $self->_setup("$path/zarr.json");
+    my $sh = $self->{shard};
     my $fillchunk = $self->_filled($m->{pdl_type}, @pc);
-    my @orders = map { _transpose_order($_, $nd, "$path/zarr.json") } @$aa;
+    my @orders = map { _transpose_order($_, $nd, "$path/zarr.json") } @{ $self->{aa} };
+    my $enc = sub { $self->_encode_chunk($x, $_[0], \@pc, \@pd, $fillchunk, \@orders, $o{skip_fill_chunks}) };
 
     $store->set('zarr.json', $json);
     return $self if grep { $_ == 0 } @pd;
 
-    my @nc = map { int(($pd[$_] + $pc[$_] - 1) / $pc[$_]) } 0 .. $nd - 1;
+    my @nc = map { int(($pd[$_] + $grid[$_] - 1) / $grid[$_]) } 0 .. $nd - 1;
+    if (!$sh) {
+        _odometer(\@nc, sub {
+            my $bytes = $enc->($_[0]);
+            $store->set(PDL::IO::Zarr::Meta::chunk_key($m, reverse @{ $_[0] }), $bytes) if defined $bytes;
+        });
+        return $self;
+    }
+    # シャード: 内側のチャンクを C 順(PDL の dim 0 が一番速い)に並べ、インデックスを付ける
+    my @per = reverse @{ $sh->{per} };
+    _odometer(\@nc, sub {
+        my ($sidx) = @_;
+        my ($buf, @pairs, $any) = ('');
+        _odometer(\@per, sub {
+            my $bytes = $enc->([map { $sidx->[$_] * $per[$_] + $_[0][$_] } 0 .. $nd - 1]);
+            if (defined $bytes) {
+                push @pairs, length($buf), length($bytes);
+                $buf .= $bytes;
+                $any = 1;
+            } else {
+                push @pairs, undef, undef;
+            }
+        });
+        return unless $any;    # 中身の無いシャードはファイルを作らない
+        unless ($sh->{index_at_end}) {
+            for (my $i = 0; $i < @pairs; $i += 2) { $pairs[$i] += $sh->{index_size} if defined $pairs[$i] }
+        }
+        my $ib = PDL::IO::Zarr::Codec::encode_index($sh, \@pairs);
+        $store->set(PDL::IO::Zarr::Meta::chunk_key($m, reverse @$sidx), $sh->{index_at_end} ? $buf . $ib : $ib . $buf);
+    });
+    return $self;
+}
+
+# _odometer(\@n, $cb): 添字の組を、PDL の dim 0 が一番速く回る順に $cb->(\@idx) に渡す(0 次元なら [] を 1 回)
+sub _odometer {
+    my ($n, $cb) = @_;
+    my $nd = @$n;
     my @idx = (0) x $nd;
     while (1) {
-        my (@sl, $edge);
-        for my $d (0 .. $nd - 1) {
-            my $s = $idx[$d] * $pc[$d];
-            my $e = $s + $pc[$d] - 1;
-            if ($e >= $pd[$d]) { $e = $pd[$d] - 1; $edge = 1 }
-            push @sl, "$s:$e";
-        }
-        my $part = $nd ? $x->slice(join ',', @sl) : $x;
-        my ($c, $fresh);
-        if ($edge) {    # 端の欠けたチャンクは fill_value で埋めた全体の大きさで書く
-            $c = $fillchunk->copy;
-            $c->slice(join ',', map { "0:" . ($part->dim($_) - 1) } 0 .. $nd - 1) .= $part;
-            $fresh = 1;
-        } else {
-            $c = $part;
-        }
-        unless ($o{skip_fill_chunks} && _all_equal($c, $fillchunk)) {
-            for my $ord (@orders) {
-                my $k = @$ord;
-                $c = $c->reorder(map { $k - 1 - $ord->[$k - 1 - $_] } 0 .. $k - 1);
-                $fresh = 0;
-            }
-            $c = $c->copy unless $fresh;    # スライスのままではバイト列を取れない
-            my $bytes = PDL::IO::Zarr::Codec::encode_bytes($bb, _to_bytes($c, $m, $self->{endian}));
-            $store->set(PDL::IO::Zarr::Meta::chunk_key($m, reverse @idx), $bytes);
-        }
+        $cb->([@idx]);
         my $d = 0;
         while ($d < $nd) {
-            last if ++$idx[$d] < $nc[$d];
+            last if ++$idx[$d] < $n->[$d];
             $idx[$d] = 0;
             $d++;
         }
         last if $d == $nd;
     }
-    return $self;
+}
+
+# 添字 $idx(PDL の次元の順)のチャンクを符号化したバイト列。配列の外にある、または skip で fill だけなら undef
+sub _encode_chunk {
+    my ($self, $x, $idx, $pc, $pd, $fillchunk, $orders, $skip) = @_;
+    my $nd = @$pd;
+    my (@sl, $edge);
+    for my $d (0 .. $nd - 1) {
+        my $s = $idx->[$d] * $pc->[$d];
+        return undef if $s >= $pd->[$d];    # シャードの中で配列の外に出た内側のチャンク
+        my $e = $s + $pc->[$d] - 1;
+        if ($e >= $pd->[$d]) { $e = $pd->[$d] - 1; $edge = 1 }
+        push @sl, "$s:$e";
+    }
+    my $part = $nd ? $x->slice(join ',', @sl) : $x;
+    my ($c, $fresh);
+    if ($edge) {    # 端の欠けたチャンクは fill_value で埋めた全体の大きさで書く
+        $c = $fillchunk->copy;
+        $c->slice(join ',', map { "0:" . ($part->dim($_) - 1) } 0 .. $nd - 1) .= $part;
+        $fresh = 1;
+    } else {
+        $c = $part;
+    }
+    return undef if $skip && _all_equal($c, $fillchunk);
+    for my $ord (@$orders) {
+        my $k = @$ord;
+        $c = $c->reorder(map { $k - 1 - $ord->[$k - 1 - $_] } 0 .. $k - 1);
+        $fresh = 0;
+    }
+    $c = $c->copy unless $fresh;    # スライスのままではバイト列を取れない
+    return PDL::IO::Zarr::Codec::encode_bytes($self->{bb}, _to_bytes($c, $self->{meta}, $self->{endian}));
 }
 
 sub _all_equal {
@@ -406,7 +521,7 @@ sub rzarr {
     my $z = __PACKAGE__->open($path);
     my $x = $z->read($spec);
     $x->hdr->{zarr} = { attributes => $z->attributes, dimension_names => [$z->dimension_names],
-                        chunks => [$z->chunk_dims] };
+                        chunks => [$z->chunk_dims], shards => [$z->shard_dims] };
     return $x;
 }
 
@@ -441,6 +556,9 @@ PDL::IO::Zarr - read and write Zarr v3 arrays as PDL ndarrays
   print join(',', $z->dims), "\n";                  # in PDL dim order
   my $ch3 = $z->read('(3),0:4999');                 # channel 3, first 10 s, channel dim dropped
 
+  # the same chunks packed into shards of 600 s (one file per shard instead of one per chunk)
+  wzarr($eeg, 'night_sharded.zarr', chunks => [32, 5000], shards => [32, 300000], compressor => 'gzip');
+
 =head1 DESCRIPTION
 
 Reads and writes Zarr format 3 arrays in the layout written and read by Python's zarr 3.x.
@@ -454,7 +572,13 @@ Data types: bool (read as byte), int8 to int64, uint8 to uint64, float32, float6
 complex128. Codecs: C<bytes> (little or big endian), C<transpose>, C<gzip>, C<zstd>
 (needs L<Compress::Stream::Zstd>), C<crc32c> (needs L<Digest::CRC>). Chunk key encodings
 C<default> (separator C</> or C<.>) and C<v2>. Partial edge chunks, and C<fill_value> for
-chunks with no file. Not handled: sharding, Zarr format 2, groups.
+chunks with no file.
+
+Sharding (C<sharding_indexed> as the only codec of the array): the inner chunks are the
+unit of reading, and a read takes the shard index (at the end or the start of the shard,
+C<bytes> with or without C<crc32c>) and then only the byte ranges of the inner chunks it
+needs. Empty inner chunks and missing shard files read as C<fill_value>. Not handled:
+other codecs around C<sharding_indexed>, nested sharding, Zarr format 2, groups.
 
 The layers that do not need PDL (metadata, codecs on byte strings, the directory store) are
 L<PDL::IO::Zarr::Meta>, L<PDL::IO::Zarr::Codec> and L<PDL::IO::Zarr::Store>.
@@ -467,12 +591,19 @@ Reads an array. C<$range> uses part of the PDL slice syntax, comma-separated in 
 C<':'>, C<'a:b'>, C<'a:'>, C<':b'>, C<'a'>, C<'(a)'> (drops the dim); negative indices count
 from the end; dims not given are read whole. It may also be an array ref of C<[lo, hi]> pairs
 (C<undef> for a whole dim). Only the chunks inside the range are read. The result's
-C<< hdr->{zarr} >> holds C<attributes>, C<dimension_names> and C<chunks> (PDL dim order).
+C<< hdr->{zarr} >> holds C<attributes>, C<dimension_names>, C<chunks> and C<shards> (PDL dim order;
+C<chunks> is the inner chunk of a sharded array, C<shards> is empty for an unsharded one).
 
 =head2 wzarr($pdl, $path, %opt)
 
   chunks           chunk size in PDL dim order. Default: the last dim cut into pieces of
                    about 256 KiB, the other dims whole
+  shards           shard size in PDL dim order, a multiple of chunks in every dim. Writes
+                   one file per shard (codec sharding_indexed); the chunks become its inner
+                   chunks, written in C order. Inner chunks outside the array are left empty,
+                   and a shard with no inner chunk written has no file
+  index_location   'end' (default) or 'start': where the shard index goes
+  index_crc32c     add crc32c to the shard index (default 1, as zarr-python; needs Digest::CRC)
   compressor       'zstd' (default when Compress::Stream::Zstd is installed, else 'gzip'),
                    'gzip' or 'none'
   level            compression level (zstd default 0, gzip default 5)
@@ -480,7 +611,8 @@ C<< hdr->{zarr} >> holds C<attributes>, C<dimension_names> and C<chunks> (PDL di
   crc32c           append the crc32c codec (needs Digest::CRC)
   endian           'little' (default) or 'big'
   transpose        order of a transpose codec, as Zarr (C-order) axes
-  codecs           the codec list itself, in the zarr.json form (overrides the options above)
+  codecs           the codec list itself, in the zarr.json form (overrides the options above;
+                   with shards, the codecs of the inner chunks)
   fill_value       default 0; complex as [re, im]
   dimension_names  names in PDL dim order
   attributes       hash of attributes
@@ -489,7 +621,8 @@ C<< hdr->{zarr} >> holds C<attributes>, C<dimension_names> and C<chunks> (PDL di
 
 =head1 METHODS
 
-C<< PDL::IO::Zarr->open($path) >>, C<read($range)>, C<dims>, C<chunk_dims>,
+C<< PDL::IO::Zarr->open($path) >>, C<read($range)>, C<dims>, C<chunk_dims> (the inner chunk when
+sharded), C<shard_dims> (empty when not sharded),
 C<dimension_names>, C<type>, C<data_type>, C<attributes>, C<fill_value>, C<codecs>, C<path>.
 C<< PDL::IO::Zarr->write($pdl, $path, %opt) >> is C<wzarr> returning the opened object.
 

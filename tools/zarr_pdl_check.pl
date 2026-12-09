@@ -12,6 +12,7 @@
 # 使い方:
 #   perl tools/zarr_pdl_check.pl read  eeg_test eeg_test.zarr
 #   perl tools/zarr_pdl_check.pl write eeg_test --codec zstd --chunk-sec 10 --zarr eeg_test.pdl.zarr
+#   perl tools/zarr_pdl_check.pl write eeg_test --codec gzip --chunk-sec 10 --shard-sec 600 --zarr eeg_test.shard.pdl.zarr
 #   python3 tools/zarr_reference_check.py verify eeg_test eeg_test.pdl.zarr
 
 use strict;
@@ -25,8 +26,8 @@ use Time::HiRes qw(time);
 
 my $cmd = shift // '';
 my %o = ('chunk-sec' => 10, codec => 'zstd');
-GetOptions(\%o, 'chunk-sec=f', 'codec=s', 'level=i', 'zarr=s', 'repeat=i')
-    or die "usage: $0 read PREFIX ZARR | write PREFIX [--codec zstd|gzip|none] [--level N] [--chunk-sec S] [--zarr OUT]\n";
+GetOptions(\%o, 'chunk-sec=f', 'shard-sec=f', 'codec=s', 'level=i', 'zarr=s', 'repeat=i')
+    or die "usage: $0 read PREFIX ZARR | write PREFIX [--codec zstd|gzip|none] [--level N] [--chunk-sec S] [--shard-sec S] [--zarr OUT]\n";
 my $prefix = shift // die "no prefix\n";
 
 my $meta = decode_json(do { local (@ARGV, $/) = "$prefix.json"; <> });
@@ -56,8 +57,8 @@ sub tree {
 if ($cmd eq 'read') {
     my $zp = shift // die "no zarr path\n";
     my $z = PDL::IO::Zarr->open($zp);
-    printf "%s: dims (%s), chunks (%s), codecs %s\n", $zp, join(',', $z->dims), join(',', $z->chunk_dims),
-        join('+', map { $_->{name} } @{ $z->codecs });
+    printf "%s: dims (%s), chunks (%s), shards (%s), codecs %s\n", $zp, join(',', $z->dims), join(',', $z->chunk_dims),
+        join(',', $z->shard_dims), join('+', map { $_->{name} } @{ $z->codecs });
     my $t = time;
     my $all = $z->read;
     my $tf = time - $t;
@@ -77,14 +78,16 @@ if ($cmd eq 'read') {
 } elsif ($cmd eq 'write') {
     my $zp = $o{zarr} // "$prefix.pdl.zarr";
     my $chunk = int($o{'chunk-sec'} * $fs);
+    my @shard = $o{'shard-sec'} ? (shards => [$nch, int($o{'shard-sec'} * $fs)]) : ();
     my $t = time;
-    wzarr($x, $zp, chunks => [$nch, $chunk], compressor => $o{codec}, (defined $o{level} ? (level => $o{level}) : ()),
+    wzarr($x, $zp, chunks => [$nch, $chunk], @shard, compressor => $o{codec}, (defined $o{level} ? (level => $o{level}) : ()),
           dimension_names => [reverse @{ $meta->{dim_names_c} }], overwrite => 1,
           attributes => { sampling_rate_hz => $fs, source => $meta->{generator}, seed => $meta->{seed} });
     my $tw = time - $t;
     my ($nf, $nb) = tree($zp);
-    printf "%s: write %.2f s  %.1f MB (raw %.1f MB)  files %d  chunks (%d, %d) codec %s\n",
-        $zp, $tw, $nb / 1e6, (-s "$prefix.raw") / 1e6, $nf, $nch, $chunk, $o{codec};
+    printf "%s: write %.2f s  %.1f MB (raw %.1f MB)  files %d  chunks (%d, %d)%s codec %s\n",
+        $zp, $tw, $nb / 1e6, (-s "$prefix.raw") / 1e6, $nf, $nch, $chunk,
+        (@shard ? " shards ($nch, " . $shard[1][1] . ")" : ""), $o{codec};
 } else {
     die "usage: $0 read PREFIX ZARR | write PREFIX [options]\n";
 }

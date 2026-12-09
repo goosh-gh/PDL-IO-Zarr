@@ -9,7 +9,7 @@ use Carp qw(croak);
 use File::Path qw(make_path remove_tree);
 use File::Spec;
 
-our $VERSION = '0.01';
+our $VERSION = '0.02';
 
 sub new {
     my ($class, $root) = @_;
@@ -31,6 +31,34 @@ sub get {
     close $fh;
     return $buf // '';
 }
+
+# reader($key) -> PDL::IO::Zarr::Store::Reader(size と read_at を持つ)。無ければ undef。
+# シャードのインデックスと、必要な内側のチャンクだけを読むのに使う
+sub reader {
+    my ($s, $key) = @_;
+    my $p = $s->path($key);
+    open(my $fh, '<:raw', $p) or return undef;
+    return bless { fh => $fh, size => -s $fh, path => $p }, 'PDL::IO::Zarr::Store::Reader';
+}
+
+package PDL::IO::Zarr::Store::Reader;
+use Carp qw(croak);
+sub size { $_[0]{size} }
+# read_at($offset, $length) -> バイト列(ちょうど $length バイト。足りなければ croak)
+sub read_at {
+    my ($r, $off, $len) = @_;
+    croak "$r->{path}: range $off+$len is outside the file ($r->{size} bytes)" if $off < 0 || $off + $len > $r->{size};
+    sysseek($r->{fh}, $off, 0) or croak "$r->{path}: seek: $!";
+    my ($buf, $got) = ('', 0);
+    while ($got < $len) {
+        my $k = sysread($r->{fh}, $buf, $len - $got, $got);
+        croak "$r->{path}: read: $!" unless defined $k;
+        croak "$r->{path}: short read" if $k == 0;
+        $got += $k;
+    }
+    return $buf;
+}
+package PDL::IO::Zarr::Store;
 
 sub set {
     my ($s, $key, $bytes) = @_;

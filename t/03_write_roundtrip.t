@@ -127,6 +127,100 @@ for my $t (qw(sbyte byte short ushort long ulong longlong ulonglong float double
     throws_ok { rzarr($p) } qr/crc32c mismatch/, 'corrupted chunk is detected by crc32c';
 }
 
+# シャード: 全型 × いくつかのコーデック、端の欠けたシャード(配列の外の内側のチャンクは空)
+for my $t (qw(sbyte short ulonglong double cfloat cdouble)) {
+    my $x = sample($t);
+    for my $cfg ([compressor => 'none'], [compressor => 'gzip', crc32c => 1],
+                 [compressor => 'none', endian => 'big', transpose => [1, 0], index_location => 'start'],
+                 [compressor => 'gzip', index_crc32c => 0],
+                 [compressor => 'zstd', checksum => 1]) {
+        my %o = @$cfg;
+      SKIP: {
+            skip 'Compress::Stream::Zstd is not installed', 1 if $o{compressor} eq 'zstd' && !$have_zstd;
+            my $p = "$tmp/s" . $n++ . '.zarr';
+            wzarr($x, $p, chunks => [2, 3], shards => [4, 3], %o);
+            same(rzarr($p), $x, "$t sharded: " . join(' ', map { ref $_ ? "[@$_]" : $_ } @$cfg));
+        }
+    }
+}
+
+# シャードの zarr.json とファイル
+{
+    my $p = "$tmp/shard.zarr";
+    my $x = short(sequence(3, 1001) % 2000 - 1000);
+    wzarr($x, $p, chunks => [3, 100], shards => [3, 400], compressor => 'gzip');
+    my $j = jread($p);
+    is_deeply($j->{chunk_grid}{configuration}{chunk_shape}, [400, 3], 'shard shape is the chunk grid, reversed');
+    my $sc = $j->{codecs}[0];
+    is($sc->{name}, 'sharding_indexed', 'only codec: sharding_indexed');
+    is(scalar @{ $j->{codecs} }, 1, 'one outer codec');
+    is_deeply($sc->{configuration}{chunk_shape}, [100, 3], 'inner chunk shape reversed');
+    is_deeply([map { $_->{name} } @{ $sc->{configuration}{index_codecs} }], ['bytes', 'crc32c'], 'index codecs');
+    is($sc->{configuration}{index_location}, 'end', 'index at the end by default');
+    is_deeply([sort map { s{.*/c/}{}r } glob("$p/c/*/*")], ['0/0', '1/0', '2/0'], 'three shard files');
+    # 最後のシャード(800..1000)には内側のチャンクが 3 個(800, 900, 1000)、4 個目は配列の外
+    my $f = "$p/c/2/0";
+    my $raw = do { local $/; open my $fh, '<:raw', $f or die; <$fh> };
+    my @ix = unpack('Q<*', substr($raw, -(16 * 4 + 4), 16 * 4));
+    is_deeply([@ix[6, 7]], [('18446744073709551615') x 2], 'inner chunk outside the array is empty in the index');
+    is($ix[0], 0, 'first inner chunk at offset 0');
+    is($ix[2], $ix[1], 'inner chunks are packed in C order');
+    my $z = PDL::IO::Zarr->open($p);
+    is_deeply([$z->chunk_dims], [3, 100], 'chunk_dims is the inner chunk');
+    is_deeply([$z->shard_dims], [3, 400], 'shard_dims');
+    same(rzarr($p, ':,350:850'), $x->slice(':,350:850')->sever, 'window across two shard boundaries');
+
+    my $q = "$tmp/shard_skip.zarr";
+    my $y = zeroes(short, 3, 1000);
+    $y->slice(':,450:460') .= 7;
+    wzarr($y, $q, chunks => [3, 100], shards => [3, 400], compressor => 'none', skip_fill_chunks => 1);
+    is_deeply([sort map { s{.*/c/}{}r } glob("$q/c/*/*")], ['1/0'], 'skip_fill_chunks: shards with only fill are not written');
+    my $r2 = do { local $/; open my $fh, '<:raw', "$q/c/1/0" or die; <$fh> };
+    is(length($r2), 3 * 100 * 2 + 16 * 4 + 4, 'skip_fill_chunks: one inner chunk plus the index');
+    same(rzarr($q), $y, 'skip_fill_chunks round trip');
+}
+
+# 誤った指定
+{
+    my $x = short(sequence(4, 10));
+    throws_ok { wzarr($x, "$tmp/e1.zarr", chunks => [4, 3], shards => [4, 8]) } qr/multiples of chunks/, 'shards not a multiple of chunks';
+    throws_ok { wzarr($x, "$tmp/e2.zarr", chunks => [4, 2], shards => [4]) } qr/shards has 1 entries/, 'shards with the wrong length';
+    throws_ok { wzarr($x, "$tmp/e3.zarr", chunks => [4, 2], index_location => 'start') } qr/need shards/, 'index_location without shards';
+    throws_ok { wzarr($x, "$tmp/e4.zarr", chunks => [4, 2], shards => [4, 4], index_location => 'middle') } qr/index_location/, 'bad index_location';
+}
+
+# 否定対照: シャードのインデックスとシャードの中のチャンクの破損
+{
+    my $p = "$tmp/shard_crc.zarr";
+    wzarr(short(sequence(4, 8)), $p, chunks => [4, 2], shards => [4, 8], compressor => 'none', crc32c => 1);
+    my $f = "$p/c/0/0";
+    my $size = -s $f;
+    my $poke = sub {
+        my ($off) = @_;
+        open my $fh, '+<:raw', $f or die $!;
+        seek $fh, $off, 0; read $fh, my $b, 1;
+        seek $fh, $off, 0; print {$fh} chr(ord($b) ^ 0xFF); close $fh;
+    };
+    $poke->($size - 10);    # インデックスの中
+    throws_ok { rzarr($p) } qr/shard index.*crc32c mismatch/, 'corrupted shard index is detected by crc32c';
+    $poke->($size - 10);    # 戻す
+    same(rzarr($p), short(sequence(4, 8)), 'restored');
+    $poke->(3);             # 最初の内側のチャンクの中
+    throws_ok { rzarr($p, ':,0:1') } qr/inner chunk 0.*crc32c mismatch/, 'corrupted inner chunk is detected by its crc32c';
+    lives_ok { rzarr($p, ':,2:7') } 'other inner chunks of the shard still read';
+
+    # 範囲がファイルの外を指すインデックス(crc32c なしで書いて、offset を書き換える)
+    my $q = "$tmp/shard_bad_offset.zarr";
+    wzarr(short(sequence(4, 8)), $q, chunks => [4, 2], shards => [4, 8], compressor => 'none', index_crc32c => 0);
+    my $g = "$q/c/0/0";
+    my $raw = do { local $/; open my $fh, '<:raw', $g or die; <$fh> };
+    substr($raw, -64, 8) = pack('Q<', 1_000_000);
+    open my $fh, '>:raw', $g or die; print {$fh} $raw; close $fh;
+    throws_ok { rzarr($q, ':,0:1') } qr/outside the file/, 'index pointing outside the shard file';
+    truncate $g, 20;
+    throws_ok { rzarr($q) } qr/less than its index/, 'shard shorter than its index';
+}
+
 # 0 次元
 {
     my $p = "$tmp/scalar.zarr";

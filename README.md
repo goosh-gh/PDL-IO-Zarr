@@ -3,6 +3,8 @@
 Read and write [Zarr](https://zarr.dev/) format 3 arrays as PDL ndarrays, in the layout
 that Python's zarr 3.x writes and reads. Pure Perl/PDL.
 
+Version: 0.01 (`$PDL::IO::Zarr::VERSION`).
+
 ```perl
 use PDL;
 use PDL::IO::Zarr qw(rzarr wzarr);
@@ -22,6 +24,17 @@ dims `(32, N)`, with the same bytes in memory. The options of this module (`chun
 `dimension_names`, read ranges) are given in PDL dim order.
 
 See `perldoc PDL::IO::Zarr` for the options.
+
+## Why Zarr
+
+- A Zarr array is stored in chunks, each compressed on its own, so a time window of a long
+  multichannel recording is read from the chunks it touches without reading the rest. For
+  32 channels x 1 hour at 500 Hz (int16, 115.2 MB) in chunks of 10 s x 32 ch, a 30 s window
+  reads in 9.7 ms with gzip and 1.0 ms uncompressed (numbers below).
+- The format is an open specification: one JSON file (`zarr.json`) for the shape, type,
+  chunking, codecs and attributes, and one file per chunk.
+- Python's zarr reads the arrays written by this module and this module reads the arrays
+  written by Python's zarr, with every element equal (tests and the 1 hour check below).
 
 ## What works
 

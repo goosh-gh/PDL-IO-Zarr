@@ -129,6 +129,32 @@ same window read times; h5py writes them faster (1.8 s against 2.1 to 2.4 s). Un
 a 30 s window reads in 0.55 to 0.80 ms from Zarr, 0.45 to 0.67 ms from chunked HDF5 and
 0.30 to 0.53 ms from contiguous HDF5.
 
+The same comparison on macOS (Apple Silicon, MacPorts perl 5.40.4, PDL 2.106, PDL::IO::Zarr
+0.03 with Cpanel::JSON::XS, PDL::IO::HDF5 0.762, h5py 3.16 with HDF5 2.0.0, Python zarr
+3.4.2), with all 8 files written and read on that machine (`tools/zarr_hdf5_bench.sh`,
+the same tools and options as above). `make_zarr_testdata_eeg.pl` gives different data
+there (`grandom` with the same seed), so the sizes differ from the Linux table. Python's
+zarr verified the 4 Zarr arrays, and every read gave values equal to the original. Range
+over two runs; HDF5 reads as h5py / PDL::IO::HDF5.
+
+|                                         | size     | files | write          | full read                       | 30 s window                 |
+|-----------------------------------------|----------|-------|----------------|---------------------------------|-----------------------------|
+| Zarr, gzip (PDL::IO::Zarr)              | 79.3 MB  | 361   | 1.90 to 1.93 s | 0.34 s                          | 3.71 ms                     |
+| Zarr, gzip, shards of 600 s             | 79.3 MB  | 7     | 1.83 s         | 0.33 s                          | 3.66 to 3.69 ms             |
+| Zarr, uncompressed                      | 115.2 MB | 361   | 0.17 s         | 0.03 s                          | 0.21 ms                     |
+| Zarr, uncompressed, shards of 600 s     | 115.2 MB | 7     | 0.10 s         | 0.02 s                          | 0.15 ms                     |
+| HDF5, chunked, gzip (h5py)              | 79.3 MB  | 1     | 1.80 s         | 0.357 / 0.363 to 0.364 s        | 3.93 to 3.94 / 3.92 ms      |
+| HDF5, chunked, uncompressed (h5py)      | 115.2 MB | 1     | 0.01 to 0.03 s | 0.013 / 0.019 to 0.023 s        | 0.12 / 0.13 ms              |
+| HDF5, contiguous (h5py)                 | 115.2 MB | 1     | 0.01 s         | 0.008 / 0.017 to 0.019 s        | 0.10 / 0.10 to 0.11 ms      |
+| HDF5, `set($x, unlimited => 1)` (PDL::IO::HDF5) | 115.2 MB | 1 | 0.02 s     | 0.017 to 0.018 s (PDL::IO::HDF5) | 0.11 ms (PDL::IO::HDF5)    |
+
+The gzip reads of Zarr depend on the zlib that Compress::Raw::Zlib uses. In the table above
+Compress::Raw::Zlib 2.226 is built against MacPorts' zlib 1.4 (`/opt/local/lib/libz.1.dylib`).
+Built with the zlib source bundled in Compress::Raw::Zlib (also 1.4; no libz in `otool -L`),
+one 10 s x 32 ch chunk decompressed in 1.83 ms instead of 0.85 ms, and the gzip Zarr rows
+read in 7.8 to 7.9 ms (window) and 0.70 to 0.72 s (whole). On the Linux machine above,
+Compress::Raw::Zlib 2.204 uses zlib-ng.
+
 PDL::IO::HDF5 0.762, on a new dataset:
 
 - `set($x)` fails ("Error extending dataset"): it creates contiguous storage and then calls
@@ -155,3 +181,4 @@ shard index when writing shards; `index_crc32c => 0` writes it without).
 - `tools/make_zarr_fixtures.py` - regenerate `t/data` with Python's zarr
 - `tools/hdf5_reference_check.py` - the same data in HDF5 with h5py (chunked gzip, chunked, contiguous), with timings
 - `tools/zarr_hdf5_compare.pl` - write it with PDL::IO::HDF5 and read HDF5 files with PDL::IO::HDF5, with timings
+- `tools/zarr_hdf5_bench.sh` - all of the above twice, for the tables in "Compared with HDF5"

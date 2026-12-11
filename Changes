@@ -9,7 +9,9 @@ Revision history for PDL::IO::Zarr
       PDL_IO_ZARR_JSON=pp keeps JSON::PP.
     - t/05_window_layouts.t: windows that take and miss the byte-copy path, with big endian,
       transpose, shards, gzip and missing chunks, compared with slicing the whole array.
-    - README: the comparison with HDF5 measured again with 0.03.
+    - README: the comparison with HDF5 measured again with 0.03 on Linux, and on macOS, with
+      the effect of the zlib that Compress::Raw::Zlib is built with on gzip reads.
+    - tools/zarr_hdf5_bench.sh: runs the whole comparison twice into one file.
 
 0.02  2026-12-09
     - Sharding (sharding_indexed): read only the inner chunks a range needs, using the shard

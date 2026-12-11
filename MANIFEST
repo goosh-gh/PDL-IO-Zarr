@@ -372,6 +372,7 @@ t/zarr_python_check.py
 tools/hdf5_reference_check.py
 tools/make_zarr_fixtures.py
 tools/make_zarr_testdata_eeg.pl
+tools/zarr_hdf5_bench.sh
 tools/zarr_hdf5_compare.pl
 tools/zarr_pdl_check.pl
 tools/zarr_reference_check.py

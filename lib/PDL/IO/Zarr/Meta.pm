@@ -32,7 +32,7 @@ our %DTYPE_OF_PDL = map { $DTYPE{$_}[0] => $_ } grep { $_ ne 'bool' } keys %DTYP
 
 sub json { JSON::PP->new->canonical->pretty->allow_nonref }
 
-# zarr.json を読む JSON のデコーダ。Cpanel::JSON::XS があればそれ(JSON::PP の約 1/20 の時間で、
+# zarr.json を読む JSON のデコーダ。Cpanel::JSON::XS があればそれ(開く時間が約 1/10 になる。
 # 1 時間の配列の 30 秒窓を開いて読む時間のうち約 0.4 ms が JSON::PP の解析だった)、無ければ JSON::PP。
 # 環境変数 PDL_IO_ZARR_JSON=pp で JSON::PP に固定する(テストで両方の経路を通すため)
 our $JSON_DECODER = do {

@@ -76,11 +76,11 @@ Checked by the tests in `t/`:
   but the last (read by copying the chunk bytes), and windows that are not (offset from the
   chunk boundary, or across two chunks); compared with slicing the whole array.
 
-The `zstd` tests are skipped when Compress::Stream::Zstd is not installed. All tests of
-version 0.02, including `zstd` and the sharded `zstd` cases, pass on macOS (MacPorts perl 5.40, PDL 2.106,
-Compress::Stream::Zstd 0.208, Python 3.14 with zarr 3.4.2); there the Python package
-`crc32c` is not installed, so the `crc32c` case and the sharded cases of
-`t/04_python_reads.t` are skipped.
+The `zstd` tests are skipped when Compress::Stream::Zstd is not installed: on Linux without
+it, 815 tests run with the 35 `zstd` ones skipped. All 818 tests of version 0.03 pass on
+macOS with none skipped (MacPorts perl 5.40.4, PDL 2.106, Compress::Stream::Zstd,
+Cpanel::JSON::XS, Compress::Raw::Zlib 2.226 built against MacPorts' zlib 1.4, and Python
+3.14 in a venv with zarr 3.4.2 and `crc32c`, given as `ZARR_PYTHON`).
 
 Mutated copies of the module fail these tests: transpose permutation inverted on read or
 on write, byte swap removed; for sharding, inner chunks numbered in F order on read or

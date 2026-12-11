@@ -10,6 +10,7 @@ t/01_read_fixtures.t
 t/02_window.t
 t/03_write_roundtrip.t
 t/04_python_reads.t
+t/05_window_layouts.t
 t/data/big_endian.raw
 t/data/big_endian.zarr/c/0/0
 t/data/big_endian.zarr/c/0/1

@@ -3,7 +3,7 @@
 Read and write [Zarr](https://zarr.dev/) format 3 arrays as PDL ndarrays, in the layout
 that Python's zarr 3.x writes and reads. Pure Perl/PDL.
 
-Version: 0.02 (`$PDL::IO::Zarr::VERSION`).
+Version: 0.03 (`$PDL::IO::Zarr::VERSION`).
 
 ```perl
 use PDL;
@@ -33,7 +33,7 @@ See `perldoc PDL::IO::Zarr` for the options.
 - A Zarr array is stored in chunks, each compressed on its own, so a time window of a long
   multichannel recording is read from the chunks it touches without reading the rest. For
   32 channels x 1 hour at 500 Hz (int16, 115.2 MB) in chunks of 10 s x 32 ch, a 30 s window
-  reads in 6 to 7.5 ms with gzip and 1.2 to 1.5 ms uncompressed (numbers below).
+  reads in 5.2 to 5.7 ms with gzip and 0.55 to 0.80 ms uncompressed (numbers below).
 - With sharding, the chunks are packed into a few files (7 instead of 361 for the hour above
   in shards of 600 s), and a window still reads only the inner chunks it touches.
 - The format is an open specification: one JSON file (`zarr.json`) for the shape, type,
@@ -70,8 +70,14 @@ Checked by the tests in `t/`:
   selects the interpreter; the `crc32c` case and the sharded cases with the default index
   need the Python package `crc32c`).
 
-The `zstd` tests are skipped when Compress::Stream::Zstd is not installed. All tests,
-including `zstd` and the sharded `zstd` cases, pass on macOS (MacPorts perl 5.40, PDL 2.106,
+- Windows read through every chunk layout (`t/05_window_layouts.t`): 2-D and 3-D arrays of
+  short, double, byte and cdouble, little and big endian, with and without `transpose`,
+  shards and gzip, and a chunk with no file; windows that are exactly one chunk in every dim
+  but the last (read by copying the chunk bytes), and windows that are not (offset from the
+  chunk boundary, or across two chunks); compared with slicing the whole array.
+
+The `zstd` tests are skipped when Compress::Stream::Zstd is not installed. All tests of
+version 0.02, including `zstd` and the sharded `zstd` cases, pass on macOS (MacPorts perl 5.40, PDL 2.106,
 Compress::Stream::Zstd 0.208, Python 3.14 with zarr 3.4.2); there the Python package
 `crc32c` is not installed, so the `crc32c` case and the sharded cases of
 `t/04_python_reads.t` are skipped.
@@ -80,43 +86,48 @@ Mutated copies of the module fail these tests: transpose permutation inverted on
 on write, byte swap removed; for sharding, inner chunks numbered in F order on read or
 written in reversed order, start-of-shard offsets not shifted by the index, the index
 always read from the end, the index crc32c or its endianness ignored, the empty marker
-not recognised, and inner chunks outside the array written.
+not recognised, and inner chunks outside the array written; for the byte copy of a window,
+an offset taken from the wrong start (output or chunk), the alignment or whole-chunk check
+removed, the update of the result not made, the byte order or the transpose codec ignored,
+and the length of one step in the last dim taken as one element.
 
 Checked on Linux (perl 5.38, PDL 2.106, Python zarr 3.4.2) with 32 channels x 1 hour at
 500 Hz of int16 (115.2 MB) from `tools/make_zarr_testdata_eeg.pl`, chunks of 10 s x 32 ch,
 unsharded and in shards of 600 s, in both directions (`tools/zarr_pdl_check.pl` and
 `tools/zarr_reference_check.py verify`): values equal for gzip and uncompressed arrays.
-Reads of a 30 s window that crosses a shard boundary with PDL::IO::Zarr, opening the array
-each time (median of 21; range over two runs):
+Reads of a 30 s window that crosses a shard boundary with PDL::IO::Zarr 0.03, opening the
+array each time (median of 21; range over two runs):
 
 |                    | unsharded (361 files) | shards of 600 s (7 files) |
 |--------------------|-----------------------|---------------------------|
-| gzip (91.1 MB)     | 6.1 to 7.5 ms         | 6.5 to 6.9 ms             |
-| uncompressed       | 1.2 to 1.5 ms         | 2.1 to 2.2 ms             |
+| gzip (91.1 MB)     | 5.6 ms                | 5.2 to 5.7 ms             |
+| uncompressed       | 0.71 to 0.73 ms       | 0.55 to 0.80 ms           |
 
 ## Compared with HDF5
 
 The same 1 hour of data, on the same Linux machine: HDF5 files written by h5py 3.16 (HDF5
 2.0.0) with chunks of 10 s x 32 ch and gzip level 5, the same chunks uncompressed, and
 contiguous (`tools/hdf5_reference_check.py`); PDL::IO::HDF5 0.762 (HDF5 1.10.10) writing and
-reading (`tools/zarr_hdf5_compare.pl`). Every read below gave values equal to the original.
-Times include opening the file (HDF5 keeps decompressed chunks of an open dataset in a
-cache, so a window read again from a file left open comes from that cache). Range over two
-runs; HDF5 reads as h5py / PDL::IO::HDF5.
+reading (`tools/zarr_hdf5_compare.pl`); PDL::IO::Zarr 0.03. Every read below gave values
+equal to the original. Times include opening the file (HDF5 keeps decompressed chunks of an
+open dataset in a cache, so a window read again from a file left open comes from that
+cache). Range over two runs; HDF5 reads as h5py / PDL::IO::HDF5.
 
-|                                         | size     | files | write        | full read                 | 30 s window               |
-|-----------------------------------------|----------|-------|--------------|---------------------------|---------------------------|
-| Zarr, gzip (PDL::IO::Zarr)              | 91.1 MB  | 361   | 2.4 to 2.6 s | 0.66 s                    | 6.1 to 7.5 ms             |
-| Zarr, gzip, shards of 600 s             | 91.1 MB  | 7     | 2.4 to 2.6 s | 0.64 s                    | 6.5 to 6.9 ms             |
-| Zarr, uncompressed                      | 115.2 MB | 361   | 0.42 to 0.43 s | 0.13 s                    | 1.2 to 1.5 ms             |
-| Zarr, uncompressed, shards of 600 s     | 115.2 MB | 7     | 0.38 to 0.39 s | 0.13 to 0.16 s            | 2.1 to 2.2 ms             |
-| HDF5, chunked, gzip (h5py)              | 90.9 MB  | 1     | 2.35 to 2.46 s | 0.50 to 0.63 / 0.62 to 0.66 s | 5.7 to 7.0 / 6.1 to 6.7 ms |
-| HDF5, chunked, uncompressed (h5py)      | 115.2 MB | 1     | 0.13 to 0.15 s | 0.06 to 0.10 / 0.16 to 0.24 s | 0.7 to 1.0 / 0.8 ms   |
-| HDF5, contiguous (h5py)                 | 115.2 MB | 1     | 0.09 to 0.27 s | 0.05 to 0.08 / 0.14 to 0.17 s | 0.8 / 0.5 ms          |
-| HDF5, `set($x, unlimited => 1)` (PDL::IO::HDF5) | 115.2 MB | 1 | 0.10 to 0.12 s | 0.12 to 0.14 s (PDL::IO::HDF5) | 0.45 to 0.61 ms (PDL::IO::HDF5) |
+|                                         | size     | files | write          | full read                       | 30 s window                 |
+|-----------------------------------------|----------|-------|----------------|---------------------------------|-----------------------------|
+| Zarr, gzip (PDL::IO::Zarr)              | 91.1 MB  | 361   | 2.35 to 2.41 s | 0.53 to 0.55 s                  | 5.6 ms                      |
+| Zarr, gzip, shards of 600 s             | 91.1 MB  | 7     | 2.09 to 2.13 s | 0.51 to 0.52 s                  | 5.2 to 5.7 ms               |
+| Zarr, uncompressed                      | 115.2 MB | 361   | 0.49 to 0.50 s | 0.10 to 0.23 s                  | 0.71 to 0.73 ms             |
+| Zarr, uncompressed, shards of 600 s     | 115.2 MB | 7     | 0.38 s         | 0.09 to 0.14 s                  | 0.55 to 0.80 ms             |
+| HDF5, chunked, gzip (h5py)              | 90.9 MB  | 1     | 1.81 to 1.84 s | 0.47 to 0.50 / 0.52 to 0.55 s   | 5.1 to 5.6 / 5.0 to 5.3 ms  |
+| HDF5, chunked, uncompressed (h5py)      | 115.2 MB | 1     | 0.06 to 0.09 s | 0.05 to 0.06 / 0.15 s           | 0.50 to 0.67 / 0.45 to 0.61 ms |
+| HDF5, contiguous (h5py)                 | 115.2 MB | 1     | 0.03 to 0.07 s | 0.03 to 0.05 / 0.12 to 0.13 s   | 0.38 to 0.53 / 0.30 to 0.31 ms |
+| HDF5, `set($x, unlimited => 1)` (PDL::IO::HDF5) | 115.2 MB | 1 | 0.08 to 0.10 s | 0.11 s (PDL::IO::HDF5)      | 0.37 to 0.48 ms (PDL::IO::HDF5) |
 
 With chunks and gzip, the HDF5 file and the Zarr array have the same size and about the
-same read times; uncompressed, HDF5 reads a window faster.
+same window read times; h5py writes them faster (1.8 s against 2.1 to 2.4 s). Uncompressed,
+a 30 s window reads in 0.55 to 0.80 ms from Zarr, 0.45 to 0.67 ms from chunked HDF5 and
+0.30 to 0.53 ms from contiguous HDF5.
 
 PDL::IO::HDF5 0.762, on a new dataset:
 
@@ -132,6 +143,7 @@ PDL::IO::HDF5 0.762, on a new dataset:
 ## Requirements
 
 PDL (with Test::PDL, bundled from 2.094), JSON::PP, IO::Compress::Gzip. Optional:
+Cpanel::JSON::XS to parse `zarr.json` faster (used when installed),
 Compress::Stream::Zstd for the `zstd` codec, Digest::CRC for `crc32c` (also for the default
 shard index when writing shards; `index_crc32c => 0` writes it without).
 

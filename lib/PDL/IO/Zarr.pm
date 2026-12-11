@@ -21,7 +21,7 @@ use PDL::IO::Zarr::Codec;
 use PDL::IO::Zarr::Store;
 use Exporter 'import';
 
-our $VERSION = '0.02';
+our $VERSION = '0.03';
 our @EXPORT_OK = qw(rzarr wzarr);
 our %EXPORT_TAGS = (Func => \@EXPORT_OK);
 
@@ -146,19 +146,39 @@ sub read {
     # PDL の次元ごとのチャンクの添字の範囲
     my @ci = map { [int($r->[$_][0] / $pc[$_]), int($r->[$_][1] / $pc[$_])] } 0 .. $nd - 1;
     my @idx = map { $_->[0] } @ci;
+    # 転置が無く、チャンクのバイト列がそのまま PDL のメモリの並びになり、最後の次元以外で範囲が
+    # ちょうど 1 チャンク分(例: 全チャンネル × 時間のチャンクから全チャンネルの時間窓を読む)なら、
+    # 写す範囲はチャンクでも出力でも連続しているので、ndarray を作らずにバイト列のまま写す
+    my @od = $out->dims;
+    my $direct = !@{ $self->{aa} } && ($self->{endian} eq $NATIVE || $m->{itemsize} / $m->{ncomp} == 1);
+    for my $d (0 .. $nd - 2) {
+        $direct &&= $od[$d] == $pc[$d] && $r->[$d][0] % $pc[$d] == 0;
+    }
+    my $L = $nd - 1;
+    my $row = $m->{itemsize}; $row *= $pc[$_] for 0 .. $nd - 2;    # 最後の次元の 1 つ分のバイト数
+    my $outref = $direct ? $out->get_dataref : undef;
     while (1) {
-        my $chunk = $self->_read_chunk(\@idx);
-        if (defined $chunk) {
-            my (@cs, @os);
-            for my $d (0 .. $nd - 1) {
-                my $s = $idx[$d] * $pc[$d];
-                my $lo = $r->[$d][0] > $s ? $r->[$d][0] : $s;
-                my $e = $s + $pc[$d] - 1;
-                my $hi = $r->[$d][1] < $e ? $r->[$d][1] : $e;
-                push @cs, ($lo - $s) . ':' . ($hi - $s);
-                push @os, ($lo - $r->[$d][0]) . ':' . ($hi - $r->[$d][0]);
+        my (@lo, @hi, @s);
+        for my $d (0 .. $nd - 1) {
+            $s[$d] = $idx[$d] * $pc[$d];
+            my $e = $s[$d] + $pc[$d] - 1;
+            $lo[$d] = $r->[$d][0] > $s[$d] ? $r->[$d][0] : $s[$d];
+            $hi[$d] = $r->[$d][1] < $e ? $r->[$d][1] : $e;
+        }
+        if ($direct) {
+            my ($bytes, $where) = $self->_chunk_bytes(\@idx);
+            if (defined $bytes) {
+                $bytes = PDL::IO::Zarr::Codec::decode_bytes($self->{bb}, $bytes, $where);
+                croak "$where: decoded chunk has " . length($bytes) . " bytes, expected " . $row * $pc[$L]
+                    unless length($bytes) == $row * $pc[$L];
+                substr($$outref, ($lo[$L] - $r->[$L][0]) * $row, ($hi[$L] - $lo[$L] + 1) * $row)
+                    = substr($bytes, ($lo[$L] - $s[$L]) * $row, ($hi[$L] - $lo[$L] + 1) * $row);
             }
-            $out->slice(join ',', @os) .= $chunk->slice(join ',', @cs);
+        } else {
+            my $chunk = $self->_read_chunk(\@idx);
+            $out->slice(join ',', map { ($lo[$_] - $r->[$_][0]) . ':' . ($hi[$_] - $r->[$_][0]) } 0 .. $nd - 1)
+                .= $chunk->slice(join ',', map { ($lo[$_] - $s[$_]) . ':' . ($hi[$_] - $s[$_]) } 0 .. $nd - 1)
+                if defined $chunk;
         }
         # 次のチャンク(PDL の dim 0 = Zarr の最後の次元 が一番速く回る)
         my $d = 0;
@@ -169,6 +189,7 @@ sub read {
         }
         last if $d == $nd;
     }
+    $out->upd_data if $direct;
     delete $self->{_shard_cache};    # シャードのファイルを閉じる
     if (@$drop) {
         my %dr = map { $_ => 1 } @$drop;
@@ -579,6 +600,14 @@ unit of reading, and a read takes the shard index (at the end or the start of th
 C<bytes> with or without C<crc32c>) and then only the byte ranges of the inner chunks it
 needs. Empty inner chunks and missing shard files read as C<fill_value>. Not handled:
 other codecs around C<sharding_indexed>, nested sharding, Zarr format 2, groups.
+
+When the bytes of a chunk are already the memory layout of the ndarray (no C<transpose>,
+native byte order or one-byte types) and a read range covers exactly one chunk in every dim
+but the last (all channels x a time window, with chunks of all channels), the decoded chunk
+bytes are copied into the result without making an ndarray of the chunk.
+
+F<zarr.json> is parsed with L<Cpanel::JSON::XS> when it is installed, else with L<JSON::PP>
+(set the environment variable C<PDL_IO_ZARR_JSON=pp> to use L<JSON::PP>).
 
 The layers that do not need PDL (metadata, codecs on byte strings, the directory store) are
 L<PDL::IO::Zarr::Meta>, L<PDL::IO::Zarr::Codec> and L<PDL::IO::Zarr::Store>.

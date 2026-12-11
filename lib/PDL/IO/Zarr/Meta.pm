@@ -8,7 +8,7 @@ use warnings;
 use Carp qw(croak);
 use JSON::PP ();
 
-our $VERSION = '0.02';
+our $VERSION = '0.03';
 
 # data_type => [PDL の型の名前, 1 要素のバイト数, 成分の数(複素数は 2)]
 our %DTYPE = (
@@ -32,6 +32,16 @@ our %DTYPE_OF_PDL = map { $DTYPE{$_}[0] => $_ } grep { $_ ne 'bool' } keys %DTYP
 
 sub json { JSON::PP->new->canonical->pretty->allow_nonref }
 
+# zarr.json を読む JSON のデコーダ。Cpanel::JSON::XS があればそれ(JSON::PP の約 1/20 の時間で、
+# 1 時間の配列の 30 秒窓を開いて読む時間のうち約 0.4 ms が JSON::PP の解析だった)、無ければ JSON::PP。
+# 環境変数 PDL_IO_ZARR_JSON=pp で JSON::PP に固定する(テストで両方の経路を通すため)
+our $JSON_DECODER = do {
+    my $pp = ($ENV{PDL_IO_ZARR_JSON} // '') eq 'pp';
+    (!$pp && eval { require Cpanel::JSON::XS; 1 })
+        ? Cpanel::JSON::XS->new->allow_nonref
+        : JSON::PP->new->allow_nonref;
+};
+
 sub _is_uint_list {
     my ($x, $allow_empty) = @_;
     return 0 unless ref($x) eq 'ARRAY';
@@ -47,7 +57,7 @@ sub _is_uint_list {
 sub parse {
     my ($text, $where) = @_;
     $where //= 'zarr.json';
-    my $m = eval { JSON::PP->new->allow_nonref->decode($text) };
+    my $m = eval { $JSON_DECODER->decode($text) };
     croak "$where: not valid JSON: $@" unless ref($m) eq 'HASH';
     my $fmt = $m->{zarr_format} // 'missing';
     croak "$where: zarr_format is $fmt (only Zarr format 3 is supported)" unless $fmt eq '3';

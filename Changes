@@ -1,5 +1,16 @@
 Revision history for PDL::IO::Zarr
 
+0.03  2026-12-11
+    - Faster window reads: when chunk bytes are already the ndarray's memory layout (no
+      transpose, native byte order) and the range covers exactly one chunk in every dim but
+      the last, the decoded bytes are copied into the result without making an ndarray of
+      the chunk. A 30 s window of 32 ch x 1 h, uncompressed: 0.84 -> 0.27 ms (read only).
+    - zarr.json is parsed with Cpanel::JSON::XS when installed (opening: 0.41 -> 0.04 ms);
+      PDL_IO_ZARR_JSON=pp keeps JSON::PP.
+    - t/05_window_layouts.t: windows that take and miss the byte-copy path, with big endian,
+      transpose, shards, gzip and missing chunks, compared with slicing the whole array.
+    - README: the comparison with HDF5 measured again with 0.03.
+
 0.02  2026-12-09
     - Sharding (sharding_indexed): read only the inner chunks a range needs, using the shard
       index at the end or the start; write with shards => [...], index_location, index_crc32c.

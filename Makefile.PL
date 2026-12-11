@@ -27,6 +27,7 @@ WriteMakefile(
                 recommends => {
                     'Compress::Stream::Zstd' => '0.208',    # zstd codec
                     'Digest::CRC'            => '0.24',     # crc32c codec
+                    'Cpanel::JSON::XS'       => 0,          # faster parsing of zarr.json
                 },
             },
         },

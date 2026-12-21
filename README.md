@@ -182,3 +182,5 @@ shard index when writing shards; `index_crc32c => 0` writes it without).
 - `tools/hdf5_reference_check.py` - the same data in HDF5 with h5py (chunked gzip, chunked, contiguous), with timings
 - `tools/zarr_hdf5_compare.pl` - write it with PDL::IO::HDF5 and read HDF5 files with PDL::IO::HDF5, with timings
 - `tools/zarr_hdf5_bench.sh` - all of the above twice, for the tables in "Compared with HDF5"
+- `tools/zarr_long_bench.pl` - write, read whole and read 30 s windows of a long recording (e.g. 32 ch x 10 h), with timings, size and peak memory
+- `tools/zarr_long_bench.sh` - the above for gzip, gzip with shards, none (and zstd when installed), into one file

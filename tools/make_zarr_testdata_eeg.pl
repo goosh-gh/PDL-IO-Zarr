@@ -6,6 +6,10 @@
 #   - <out>.raw  : 生バイナリ。PDL の (nch, n) のメモリ順そのまま
 #                  (= numpy / Zarr の C 順 (n, nch))
 #   - <out>.json : 形・型・エンディアン・fs・種・チェックサム
+# 1 チャンネルずつ作って詰めるので、作業に使うメモリは出力(short)の大きさと 1 チャンネル分の
+# double の一時配列(数倍)で済む(10 時間 × 32ch @500 Hz で出力 1.15 GB)。
+# 乱数は自動スレッド化を切って作る(set_autopthread_targ(0))。こうすると列は種と機械だけで決まり、
+# CPU のスレッド数に左右されない。全チャンネルを (n, nch) で一度に作った場合の 1 スレッドの列と同じになる。
 # zarr_reference_check.py がこの 2 つを読み、Python の zarr で正解の Zarr を作る。
 #
 # 使い方:
@@ -29,9 +33,18 @@ my $n = $o{fs} * $o{sec};
 # 版が違うと同じ種でも乱数列が一致する保証はないので、checksum を .json に残す。
 if (defined &PDL::srandom) { PDL::srandom($o{seed}) } else { PDL::srand($o{seed}) }
 
-# 時間方向(dim0)に累積和 → 端を int16 範囲で抑える → (nch, n) に並べ替えて実体化
-my $x = short( cumusumover(grandom($n, $o{nch}) * $o{step})->clip(-32767, 32767) )
-        ->xchg(0, 1)->copy;
+set_autopthread_targ(0);
+
+# チャンネルごとに、時間方向に累積和 → 端を int16 範囲で抑える → (nch, n) の c 行に詰める
+my $x = zeroes(short, $o{nch}, $n);
+my ($sum_all, $sum_ch0) = (0, 0);
+for my $c (0 .. $o{nch} - 1) {
+    my $ch = short( cumusumover(grandom($n) * $o{step})->clip(-32767, 32767) );
+    $x->slice("($c),:") .= $ch;
+    my $s = sum($ch->double)->sclr;      # short の sum は long で溢れるので double で
+    $sum_all += $s;
+    $sum_ch0  = $s if $c == 0;
+}
 
 open my $fh, '>:raw', "$o{out}.raw" or die "$o{out}.raw: $!";
 print {$fh} ${ $x->get_dataref };
@@ -52,8 +65,8 @@ my %meta = (
     pdl_version => $PDL::VERSION,
     # 再現性の確認用(環境が違っても同じ種なら一致するかを見る)
     checksum    => {
-        sum_all       => sum($x->double)->sclr,
-        sum_ch0       => sum($x->slice('(0),:')->double)->sclr,
+        sum_all       => $sum_all,
+        sum_ch0       => $sum_ch0,
         first8_ch0    => [ $x->slice('(0),0:7')->list ],
     },
 );
@@ -64,3 +77,6 @@ close $jf;
 printf "%s.raw  dims (%d, %d)  %.1f MB  (%s-endian)\n",
     $o{out}, $o{nch}, $n, (-s "$o{out}.raw") / 1e6, $endian;
 printf "range [%d, %d]  sum_all %s\n", $x->min, $x->max, $meta{checksum}{sum_all};
+if (open my $st, '<', '/proc/self/status') {      # Linux のみ(macOS は /usr/bin/time -l で)
+    while (<$st>) { printf "peak memory %8.0f MB (VmHWM)\n", $1 / 1024 if /^VmHWM:\s+(\d+)\s+kB/ }
+}

@@ -81,6 +81,7 @@ my $f = rzarr("$dir/fill_int16.zarr");
 is($f->at(2, 0), -7, 'fill_int16: missing chunk reads as fill_value');
 is(PDL::IO::Zarr->open("$dir/fill_c64.zarr")->fill_value->[1], -2, 'complex fill_value [re, im]');
 my $fn = rzarr("$dir/fill_f32_nan.zarr");
-ok($fn->isnan->at(0, 0) && !$fn->isnan->at(2, 3), 'fill_f32_nan: NaN fill where nothing was written');
+my $isnan = $fn != $fn;    # PDL の isnan は 2.105 から
+ok($isnan->at(0, 0) && !$isnan->at(2, 3), 'fill_f32_nan: NaN fill where nothing was written');
 
 done_testing;

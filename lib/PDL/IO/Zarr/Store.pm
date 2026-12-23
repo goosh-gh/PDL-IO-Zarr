@@ -61,14 +61,14 @@ sub read_at {
 package PDL::IO::Zarr::Store;
 
 sub set {
-    my ($s, $key, $bytes) = @_;
+    my ($s, $key) = @_;    # バイト列は $_[2] のまま使う(シャード 1 つ分の写しを作らない)
     my $p = $s->path($key);
     my (undef, $dir) = File::Spec->splitpath($p);
     $dir = File::Spec->catpath((File::Spec->splitpath($p))[0], $dir, '');
     make_path($dir) if length $dir && !-d $dir;
     my $tmp = "$p.tmp$$";
     open(my $fh, '>:raw', $tmp) or croak "$tmp: $!";
-    print {$fh} $bytes or croak "$tmp: $!";
+    print {$fh} $_[2] or croak "$tmp: $!";
     close $fh or croak "$tmp: $!";
     rename($tmp, $p) or croak "rename $tmp -> $p: $!";
 }

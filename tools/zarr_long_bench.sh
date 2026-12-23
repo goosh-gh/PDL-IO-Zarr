@@ -9,6 +9,7 @@
 #   sh tools/zarr_long_bench.sh                 # 10 時間(36000 秒)
 #   SEC=3600 sh tools/zarr_long_bench.sh        # 1 時間で手早く
 #   KEEP=1 sh tools/zarr_long_bench.sh          # 書いた .zarr を消さずに残す
+#   CONFIGS="gzip:600 zstd:600" sh tools/zarr_long_bench.sh   # 構成を選ぶ(圧縮:シャードの秒、0 はシャードなし)
 #
 # 作業ディレクトリ(既定は ./long_bench)に raw と .zarr を置く。WORK=... で変えられる。
 
@@ -44,8 +45,10 @@ run() {
     echo "-- load"
     run load "$P" | grep -v '^PDL '
 
-    CONFIGS="gzip:0 gzip:600 none:0"
-    if perl -MCompress::Stream::Zstd -e 1 2>/dev/null; then CONFIGS="$CONFIGS zstd:0 zstd:600"; fi
+    if [ -z "$CONFIGS" ]; then
+        CONFIGS="gzip:0 gzip:600 none:0"
+        if perl -MCompress::Stream::Zstd -e 1 2>/dev/null; then CONFIGS="$CONFIGS zstd:0 zstd:600"; fi
+    fi
     for c in $CONFIGS; do
         comp=${c%:*}; shard=${c#*:}
         if [ "$shard" = 0 ]; then z="$P.$comp.zarr"; echo "-- $comp, no shards"

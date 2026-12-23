@@ -446,23 +446,26 @@ sub write {
     my @per = reverse @{ $sh->{per} };
     _odometer(\@nc, sub {
         my ($sidx) = @_;
-        my ($buf, @pairs, $any) = ('');
+        # 内側のチャンクは配列に集め、最後に 1 回だけ join する(.= で伸ばすと、伸ばすたびに
+        # 確保し直した領域が macOS ではピークのメモリに残り、記録が長いほど増えた)
+        my ($off, @parts, @pairs) = (0);
         _odometer(\@per, sub {
             my $bytes = $enc->([map { $sidx->[$_] * $per[$_] + $_[0][$_] } 0 .. $nd - 1]);
             if (defined $bytes) {
-                push @pairs, length($buf), length($bytes);
-                $buf .= $bytes;
-                $any = 1;
+                push @pairs, $off, length($bytes);
+                $off += length($bytes);
+                push @parts, $bytes;
             } else {
                 push @pairs, undef, undef;
             }
         });
-        return unless $any;    # 中身の無いシャードはファイルを作らない
+        return unless @parts;    # 中身の無いシャードはファイルを作らない
         unless ($sh->{index_at_end}) {
             for (my $i = 0; $i < @pairs; $i += 2) { $pairs[$i] += $sh->{index_size} if defined $pairs[$i] }
         }
         my $ib = PDL::IO::Zarr::Codec::encode_index($sh, \@pairs);
-        $store->set(PDL::IO::Zarr::Meta::chunk_key($m, reverse @$sidx), $sh->{index_at_end} ? $buf . $ib : $ib . $buf);
+        $store->set(PDL::IO::Zarr::Meta::chunk_key($m, reverse @$sidx),
+                    join '', $sh->{index_at_end} ? (@parts, $ib) : ($ib, @parts));
     });
     return $self;
 }

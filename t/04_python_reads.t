@@ -53,6 +53,12 @@ add('eeg', $s, chunks => [4, 250], compressor => 'gzip', dimension_names => ['ch
     add('text', $s, compressor => 'none', attributes => \%at, dimension_names => ['チャンネル', 'time'],
         _extra => { attributes => \%at, dimension_names => ['time', 'チャンネル'] });
 }
+{
+    my $h = $s->copy;    # ndarray のヘッダが、Python からは普通の attributes に見える
+    $h->sethdr({ NAXIS => 2, CDELT2 => 0.002, CUNIT2 => 's', BUNIT => 'uV', zarr => { x => 1 } });
+    add('hdr', $h, compressor => 'none', attributes => { BUNIT => 'mV', site => ['a', 1] },
+        _extra => { attributes => { NAXIS => 2, CDELT2 => 0.002, CUNIT2 => 's', BUNIT => 'mV', site => ['a', 1] } });
+}
 add('fill_skip', zeroes(float, 4, 9) + 1.25, chunks => [2, 2], fill_value => 1.25, skip_fill_chunks => 1, compressor => 'none');
 add('crc32c', $s, chunks => [4, 250], compressor => 'gzip', crc32c => 1) unless $need_crc;
 # シャード(既定のインデックスは bytes + crc32c なので、Python 側に crc32c が要る)

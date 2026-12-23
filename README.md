@@ -26,6 +26,17 @@ PDL dims are the Zarr shape reversed: a Zarr array of shape `(N, 32)` is a PDL n
 dims `(32, N)`, with the same bytes in memory. The options of this module (`chunks`,
 `dimension_names`, read ranges) are given in PDL dim order.
 
+The header of the ndarray (`$x->hdr`) is written as the attributes of the array, and the
+attributes become the header when it is read, so units and FITS keywords are kept:
+
+```perl
+use PDL::IO::FITS;
+use PDL::Transform;
+my $im = rfits('image.fits');
+wzarr($im, 'image.zarr');
+my $t = t_fits(rzarr('image.zarr'));              # CRPIXn, CRVALn, CDELTn, CUNITn from the Zarr attributes
+```
+
 See `perldoc PDL::IO::Zarr` for the options.
 
 ## Why Zarr
@@ -65,6 +76,10 @@ Checked by the tests in `t/`:
   arrays with the same codecs as inner codecs and both index locations; a corrupted chunk,
   a corrupted shard index and a corrupted inner chunk are detected by `crc32c`, and a shard
   index pointing outside the file or a shard shorter than its index is reported.
+- The header of an ndarray written as attributes and read back (`t/07_hdr.t`): FITS keywords
+  used by `t_fits` of PDL::Transform after reading, a header from `rfits` (with and without
+  Astro::FITS::Header), `attributes` given together with a header.
+- Non-ASCII text in attributes and `dimension_names` (`t/06_text.t`).
 - Python's zarr reads what this module writes, including `zstd` with the frame checksum
   (`t/04_python_reads.t`; skipped when Python with zarr 3.x is not found, `ZARR_PYTHON`
   selects the interpreter; the `crc32c` case and the sharded cases with the default index

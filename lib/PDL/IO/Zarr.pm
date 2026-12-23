@@ -9,7 +9,7 @@ package PDL::IO::Zarr;
 
 use strict;
 use warnings;
-use Carp qw(croak);
+use Carp qw(croak carp);
 use Config;
 use PDL::Lite;
 use PDL::Core qw(pdl zeroes);
@@ -350,7 +350,7 @@ sub write {
     croak "write: first argument must be an ndarray" unless ref($x) && eval { $x->isa('PDL') };
     my %known = map { $_ => 1 } qw(chunks shards index_location index_crc32c compressor level checksum crc32c
                                    endian transpose codecs fill_value dimension_names attributes overwrite
-                                   skip_fill_chunks data_type);
+                                   skip_fill_chunks data_type hdr);
     for (keys %o) { croak "write: unknown option '$_'" unless $known{$_} }
 
     my @pd = $x->dims;
@@ -412,6 +412,17 @@ sub write {
     my $dn = $o{dimension_names};
     croak "write: dimension_names has the wrong length" if $dn && @$dn != $nd;
 
+    # ndarray のヘッダと attributes を合わせる(同じキーは attributes が優先)
+    my %attr = $o{hdr} // 1 ? _hdr_attributes($x) : ();
+    if (defined $o{attributes}) {
+        croak "write: attributes must be a hash ref" unless ref($o{attributes}) eq 'HASH';
+        for my $k (sort keys %{ $o{attributes} }) {
+            my $why = _not_json($o{attributes}{$k});
+            croak "write: attribute '$k' cannot be stored: $why" if $why;
+        }
+        %attr = (%attr, %{ $o{attributes} });
+    }
+
     my ($store, $old) = (PDL::IO::Zarr::Store->new($path));
     if ($store->exists('zarr.json')) {
         croak "write: $path already holds a Zarr array (pass overwrite => 1)" unless $o{overwrite};
@@ -420,7 +431,7 @@ sub write {
     my $json = PDL::IO::Zarr::Meta::to_json(
         shape => [reverse @pd], chunk_shape => [reverse @grid], data_type => $dt,
         fill_value => $o{fill_value} // 0, codecs => \@codecs,
-        attributes => $o{attributes}, dimension_names => $dn ? [reverse @$dn] : undef,
+        attributes => \%attr, dimension_names => $dn ? [reverse @$dn] : undef,
     );
     # 書いたものを読む側と同じ経路で検査し、その結果で書く
     my $m = PDL::IO::Zarr::Meta::parse($json, "$path/zarr.json");
@@ -468,6 +479,39 @@ sub write {
                           $sh->{index_at_end} ? [@parts, $ib] : [$ib, @parts]);
     });
     return $self;
+}
+
+# ndarray のヘッダのうち zarr.json の attributes に書くもの。hdr->{zarr} は rzarr が付けたファイルの情報
+# なので書かない。JSON にできない値は、データの書き込みを止めずに、警告して除く
+sub _hdr_attributes {
+    my ($x) = @_;
+    my $h = $x->gethdr or return;
+    my %a;
+    for my $k (sort keys %$h) {    # Astro::FITS::Header のタイドハッシュもここで普通のハッシュになる
+        next if $k eq 'zarr';
+        my $v = $h->{$k};
+        if (my $why = _not_json($v)) { carp "write: hdr key '$k' is left out: $why"; next }
+        $a{$k} = $v;
+    }
+    return %a;
+}
+
+# 値を JSON で書けないときはその理由、書けるときは undef
+sub _not_json {
+    my ($v, $depth) = (@_, 0);
+    return undef unless defined $v;
+    return 'nested too deeply' if $depth > 100;
+    my $r = ref $v;
+    if ($r eq 'HASH' || $r eq 'ARRAY') {
+        for ($r eq 'HASH' ? values %$v : @$v) { my $why = _not_json($_, $depth + 1); return $why if $why }
+        return undef;
+    }
+    return undef if JSON::PP::is_bool($v);
+    return 'it is an ndarray (use ->sclr or ->unpdl)' if $r && eval { $v->isa('PDL') };
+    return "it is a $r reference" if $r;
+    # 数の NaN・inf は引用符の付かない nan・inf になり、JSON として正しくない(文字列の 'NaN' は書ける)
+    return 'it is NaN or infinite' if JSON::PP->new->allow_nonref->encode($v) =~ /^-?(?:nan|inf)/i;
+    return undef;
 }
 
 # _odometer(\@n, $cb): 添字の組を、PDL の dim 0 が一番速く回る順に $cb->(\@idx) に渡す(0 次元なら [] を 1 回)
@@ -544,8 +588,10 @@ sub rzarr {
     my ($path, $spec) = @_;
     my $z = __PACKAGE__->open($path);
     my $x = $z->read($spec);
-    $x->hdr->{zarr} = { attributes => $z->attributes, dimension_names => [$z->dimension_names],
-                        chunks => [$z->chunk_dims], shards => [$z->shard_dims] };
+    # attributes をそのままヘッダにする(FITS のキーなら PDL::Transform の t_fits などがそのまま使える)
+    $x->sethdr({ %{ $z->attributes },
+                 zarr => { attributes => $z->attributes, dimension_names => [$z->dimension_names],
+                           chunks => [$z->chunk_dims], shards => [$z->shard_dims] } });
     return $x;
 }
 
@@ -622,9 +668,12 @@ L<PDL::IO::Zarr::Meta>, L<PDL::IO::Zarr::Codec> and L<PDL::IO::Zarr::Store>.
 Reads an array. C<$range> uses part of the PDL slice syntax, comma-separated in PDL dim order:
 C<':'>, C<'a:b'>, C<'a:'>, C<':b'>, C<'a'>, C<'(a)'> (drops the dim); negative indices count
 from the end; dims not given are read whole. It may also be an array ref of C<[lo, hi]> pairs
-(C<undef> for a whole dim). Only the chunks inside the range are read. The result's
-C<< hdr->{zarr} >> holds C<attributes>, C<dimension_names>, C<chunks> and C<shards> (PDL dim order;
-C<chunks> is the inner chunk of a sharded array, C<shards> is empty for an unsharded one).
+(C<undef> for a whole dim). Only the chunks inside the range are read.
+
+The attributes of the array become the header of the result (C<< $x->hdr->{units} >>), and
+C<< hdr->{zarr} >> holds what the file says: C<attributes>, C<dimension_names>, C<chunks> and
+C<shards> (PDL dim order; C<chunks> is the inner chunk of a sharded array, C<shards> is empty
+for an unsharded one). See L</HEADERS AND UNITS>.
 
 =head2 wzarr($pdl, $path, %opt)
 
@@ -647,11 +696,49 @@ C<chunks> is the inner chunk of a sharded array, C<shards> is empty for an unsha
                    with shards, the codecs of the inner chunks)
   fill_value       default 0; complex as [re, im]
   dimension_names  names in PDL dim order
-  attributes       hash of attributes. Non-ASCII text (names and values, also in
+  hdr              write the header of the ndarray as attributes (default 1; 0 to leave it out)
+  attributes       hash of attributes, added to those from the header; for the same key,
+                   the value given here is written. Non-ASCII text (names and values, also in
                    dimension_names) may be character strings (use utf8) or UTF-8 bytes; both
                    are stored as the same JSON text and read back as character strings
   skip_fill_chunks do not write chunks that are entirely fill_value
   overwrite        remove an existing array at $path first
+
+=head1 HEADERS AND UNITS
+
+C<wzarr> writes the header of the ndarray (L<PDL::Core/hdr>) into the attributes of the array,
+key by key, and C<rzarr> makes the attributes the header again. Units, a sampling rate or a FITS
+header therefore survive writing and reading, and other Zarr software sees them as ordinary
+attributes:
+
+  $eeg->hdr->{units} = 'uV';
+  wzarr($eeg, 'night.zarr');
+  print rzarr('night.zarr')->hdr->{units};          # uV
+
+  # FITS keywords, with the units of the axes: PDL::Transform can use them after reading
+  my $im = rfits('image.fits');
+  wzarr($im, 'image.zarr');
+  my $t = t_fits(rzarr('image.zarr'));              # CRPIXn, CRVALn, CDELTn, CUNITn, ...
+
+No key has a special meaning to this module, except that C<< hdr->{zarr} >> is not written: it
+describes the file that was read. (An attribute named C<zarr> is found in
+C<< hdr->{zarr}{attributes} >>.) C<dimension_names>, C<chunks> and C<shards> are not taken from
+it; give them to C<wzarr>.
+
+FITS numbers its axes in PDL dim order, so C<CUNIT1> belongs to PDL dim 0, which is the last
+axis of the array in Python.
+
+When only a range is read, the header is still that of the whole array, as it is for a slice of
+an ndarray with C<hdrcpy> set. For FITS coordinates, subtract the start of the range from
+C<CRPIXn>:
+
+  my $win = rzarr('image.zarr', ':,100:199');
+  $win->hdr->{CRPIX2} -= 100;
+
+Values are strings, numbers, booleans, C<undef>, and arrays and hashes of these. A header key with
+another value (an ndarray, a code reference, a number that is NaN or infinite) is left out with a
+warning; in C<attributes> it is an error. Strings stay strings: C<rfits> returns numbers such as
+C<CDELT1> as strings, and they are written as strings.
 
 =head1 METHODS
 

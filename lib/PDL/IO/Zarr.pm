@@ -446,8 +446,7 @@ sub write {
     my @per = reverse @{ $sh->{per} };
     _odometer(\@nc, sub {
         my ($sidx) = @_;
-        # 内側のチャンクは配列に集め、最後に 1 回だけ join する(.= で伸ばすと、伸ばすたびに
-        # 確保し直した領域が macOS ではピークのメモリに残り、記録が長いほど増えた)
+        # 内側のチャンクは配列に集め、つながずに順に書く(シャード 1 つ分の大きな文字列を作らない)
         my ($off, @parts, @pairs) = (0);
         _odometer(\@per, sub {
             my $bytes = $enc->([map { $sidx->[$_] * $per[$_] + $_[0][$_] } 0 .. $nd - 1]);
@@ -464,8 +463,8 @@ sub write {
             for (my $i = 0; $i < @pairs; $i += 2) { $pairs[$i] += $sh->{index_size} if defined $pairs[$i] }
         }
         my $ib = PDL::IO::Zarr::Codec::encode_index($sh, \@pairs);
-        $store->set(PDL::IO::Zarr::Meta::chunk_key($m, reverse @$sidx),
-                    join '', $sh->{index_at_end} ? (@parts, $ib) : ($ib, @parts));
+        $store->set_parts(PDL::IO::Zarr::Meta::chunk_key($m, reverse @$sidx),
+                          $sh->{index_at_end} ? [@parts, $ib] : [$ib, @parts]);
     });
     return $self;
 }

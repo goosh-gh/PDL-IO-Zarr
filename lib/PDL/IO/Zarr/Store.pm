@@ -60,15 +60,21 @@ sub read_at {
 }
 package PDL::IO::Zarr::Store;
 
-sub set {
-    my ($s, $key) = @_;    # バイト列は $_[2] のまま使う(シャード 1 つ分の写しを作らない)
+# set($key, $bytes): 1 つのバイト列を書く。set_parts($key, \@parts): バイト列の配列を、つながずに
+# 順に書いて 1 つのファイルにする(シャード 1 つ分の大きな文字列を作らないため)。どちらも一時ファイルに
+# 書いてから rename する。バイト列は $_[2] のまま使い、写しを作らない
+sub set       { my $s = shift; $s->_write($_[0], [\$_[1]]) }
+sub set_parts { my ($s, $key, $parts) = @_; $s->_write($key, [map { \$_ } @$parts]) }
+
+sub _write {
+    my ($s, $key, $refs) = @_;
     my $p = $s->path($key);
     my (undef, $dir) = File::Spec->splitpath($p);
     $dir = File::Spec->catpath((File::Spec->splitpath($p))[0], $dir, '');
     make_path($dir) if length $dir && !-d $dir;
     my $tmp = "$p.tmp$$";
     open(my $fh, '>:raw', $tmp) or croak "$tmp: $!";
-    print {$fh} $_[2] or croak "$tmp: $!";
+    for (@$refs) { print {$fh} $$_ or croak "$tmp: $!" }
     close $fh or croak "$tmp: $!";
     rename($tmp, $p) or croak "rename $tmp -> $p: $!";
 }

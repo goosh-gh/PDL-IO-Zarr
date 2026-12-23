@@ -103,6 +103,41 @@ array each time (median of 21; range over two runs):
 | gzip (91.1 MB)     | 5.6 ms                | 5.2 to 5.7 ms             |
 | uncompressed       | 0.71 to 0.73 ms       | 0.55 to 0.80 ms           |
 
+## Long recordings
+
+32 channels x 10 hours at 500 Hz of int16 (1.15 GB) from
+`tools/make_zarr_testdata_eeg.pl --sec 36000`, chunks of 10 s x 32 ch, written with `wzarr`
+from the whole array in memory and read back (`tools/zarr_long_bench.sh`, each step in its
+own process). The full read and every 30 s window (start, middle and end, median of 21, and
+20 random positions, opening the array each time) gave values equal to the original. Peak
+memory is that of the write step; loading the data alone takes 1122 MB on macOS and 1120 MB
+on Linux, and reading the whole array with `rzarr` peaks at 1122 MB on Linux. Shards are
+written one inner chunk at a time, without a string the size of a shard.
+
+macOS (Apple Silicon, MacPorts perl 5.40.4, PDL 2.106, Cpanel::JSON::XS, Compress::Stream::Zstd):
+
+|                             | size     | files | write   | full read | 30 s window: start to end (random) | peak memory |
+|-----------------------------|----------|-------|---------|-----------|------------------------------------|-------------|
+| gzip                        | 796.0 MB | 3601  | 19.51 s | 3.69 s    | 2.9 to 4.0 ms (4.0 ms)             | 1126 MB     |
+| gzip, shards of 600 s       | 796.1 MB | 61    | 19.35 s | 3.61 s    | 2.9 to 4.0 ms (4.1 ms)             | 1138 MB     |
+| uncompressed                | 1152 MB  | 3601  | 1.52 s  | 0.29 s    | 0.18 to 0.22 ms (0.25 ms)          | 1124 MB     |
+| zstd                        | 939.8 MB | 3601  | 6.51 s  | 1.26 s    | 0.94 to 1.20 ms (1.32 ms)          | 1126 MB     |
+| zstd, shards of 600 s       | 939.9 MB | 61    | 5.91 s  | 1.14 s    | 0.88 to 1.15 ms (1.22 ms)          | 1141 MB     |
+
+Linux (perl 5.38, PDL 2.106, without Compress::Stream::Zstd):
+
+|                             | size     | files | write   | full read | 30 s window: start to end (random) | peak memory |
+|-----------------------------|----------|-------|---------|-----------|------------------------------------|-------------|
+| gzip                        | 930.0 MB | 3601  | 23.16 s | 5.43 s    | 4.5 to 5.8 ms (5.8 ms)             | 1123 MB     |
+| gzip, shards of 600 s       | 930.1 MB | 61    | 23.14 s | 5.25 s    | 4.7 to 6.0 ms (6.1 ms)             | 1138 MB     |
+| uncompressed                | 1152 MB  | 3601  | 2.50 s  | 0.63 s    | 0.67 to 0.69 ms (0.87 ms)          | 1122 MB     |
+
+The window read times are about those of 1 hour of the same kind of data on the same machine. `make_zarr_testdata_eeg.pl` gives
+different data on the two machines (`grandom` with the same seed), so the sizes differ. It
+now makes one channel at a time with autothreading off (10 h in 2.3 to 2.8 GB); the 1 hour
+tables above and below were made by the earlier version, which made all channels at once,
+so the same command gives other data now.
+
 ## Compared with HDF5
 
 The same 1 hour of data, on the same Linux machine: HDF5 files written by h5py 3.16 (HDF5

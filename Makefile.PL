@@ -4,7 +4,7 @@ use ExtUtils::MakeMaker;
 
 WriteMakefile(
     NAME             => 'PDL::IO::Zarr',
-    AUTHOR           => 'goosh-gh',
+    AUTHOR           => 'Goosh CPAN <goosh@cpan.org>',
     VERSION_FROM     => 'lib/PDL/IO/Zarr.pm',
     ABSTRACT_FROM    => 'lib/PDL/IO/Zarr.pm',
     LICENSE          => 'perl_5',

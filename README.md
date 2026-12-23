@@ -3,7 +3,7 @@
 Read and write [Zarr](https://zarr.dev/) format 3 arrays as PDL ndarrays, in the layout
 that Python's zarr 3.x writes and reads. Pure Perl/PDL.
 
-Version: 0.03 (`$PDL::IO::Zarr::VERSION`).
+Version: 0.04 (`$PDL::IO::Zarr::VERSION`).
 
 ```perl
 use PDL;
@@ -99,7 +99,8 @@ Checked by the tests in `t/`:
   chunk boundary, or across two chunks); compared with slicing the whole array.
 
 The `zstd` tests are skipped when Compress::Stream::Zstd is not installed: on Linux without
-it, 815 tests run with the 35 `zstd` ones skipped. All 818 tests of version 0.03 pass on
+it, version 0.04 passes its 960 tests with the 35 `zstd` ones skipped, with PDL 2.094, 2.104
+and 2.106. All 818 tests of version 0.03 pass on
 macOS with none skipped (MacPorts perl 5.40.4, PDL 2.106, Compress::Stream::Zstd,
 Cpanel::JSON::XS, Compress::Raw::Zlib 2.226 built against MacPorts' zlib 1.4, and Python
 3.14 in a venv with zarr 3.4.2 and `crc32c`, given as `ZARR_PYTHON`).
@@ -241,3 +242,7 @@ shard index when writing shards; `index_crc32c => 0` writes it without).
 - `tools/zarr_hdf5_bench.sh` - all of the above twice, for the tables in "Compared with HDF5"
 - `tools/zarr_long_bench.pl` - write, read whole and read 30 s windows of a long recording (e.g. 32 ch x 10 h), with timings, size and peak memory
 - `tools/zarr_long_bench.sh` - the above for gzip, gzip with shards, none (and zstd when installed), into one file
+
+## License
+
+Copyright (c) 2026 by Goosh CPAN. The same terms as Perl 5 itself; see `LICENSE`.

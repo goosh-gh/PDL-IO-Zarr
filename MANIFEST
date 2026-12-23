@@ -1,4 +1,5 @@
 Changes
+LICENSE
 lib/PDL/IO/Zarr.pm
 lib/PDL/IO/Zarr/Codec.pm
 lib/PDL/IO/Zarr/Meta.pm

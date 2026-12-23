@@ -22,7 +22,7 @@ use PDL::IO::Zarr::Codec;
 use PDL::IO::Zarr::Store;
 use Exporter 'import';
 
-our $VERSION = '0.03';
+our $VERSION = '0.04';
 our @EXPORT_OK = qw(rzarr wzarr);
 our %EXPORT_TAGS = (Func => \@EXPORT_OK);
 
@@ -892,5 +892,16 @@ C<< PDL::IO::Zarr->write($pdl, $path, %opt) >> is C<wzarr> returning the opened 
 =head1 SEE ALSO
 
 Zarr v3 specification: L<https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html>
+
+=head1 AUTHOR
+
+Goosh CPAN E<lt>goosh@cpan.orgE<gt>
+
+=head1 COPYRIGHT AND LICENSE
+
+Copyright (c) 2026 by Goosh CPAN.
+
+This is free software; you can redistribute it and/or modify it under the same terms as the
+Perl 5 programming language system itself. See the file F<LICENSE>.
 
 =cut

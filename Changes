@@ -1,5 +1,24 @@
 Revision history for PDL::IO::Zarr
 
+0.04  2026-12-23
+    - wzarr writes the header of the ndarray (hdr) as attributes, and rzarr makes the attributes
+      the header, so units and FITS keywords are kept and t_fits of PDL::Transform works on what
+      rzarr returns. attributes => {...} is added and wins for the same key; hdr => 0 leaves the
+      header out. hdr->{zarr} is as before.
+    - Personal information in the header and in attributes is masked by default: names, dates of
+      birth, patient numbers; file paths are left out. keep_private keeps all or some kinds. The
+      header of a FITS file is written as it is.
+    - Fixed: non-ASCII text in attributes and dimension_names (units => 'µV' under use utf8) made
+      a zarr.json that was not valid UTF-8 and that Python's zarr could not open.
+    - Fixed: with overwrite => 1, a bad argument removed the old array before the error.
+    - Writing shards takes less memory: the inner chunks are written one after another without
+      joining them (32 ch x 10 h on macOS, peak: gzip 1255 -> 1138 MB, zstd 1411 -> 1142 MB).
+    - tools/zarr_long_bench.pl and .sh: long recordings; the numbers are in the README.
+    - tools/make_zarr_testdata_eeg.pl makes one channel at a time, which takes less memory. The
+      data differ from those of 0.03 for the same seed.
+    - t/01 runs with PDL before 2.105 again (it used isnan).
+    - LICENSE.
+
 0.03  2026-12-11
     - Faster window reads: when chunk bytes are already the ndarray's memory layout (no
       transpose, native byte order) and the range covers exactly one chunk in every dim but

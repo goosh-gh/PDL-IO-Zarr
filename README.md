@@ -37,6 +37,11 @@ wzarr($im, 'image.zarr');
 my $t = t_fits(rzarr('image.zarr'));              # CRPIXn, CRVALn, CDELTn, CUNITn from the Zarr attributes
 ```
 
+Names, dates of birth, patient numbers and file paths in the header or in `attributes`
+(`PatientName`, `PatientBirthDate`, `PatientID`, `_bids_file`, ...) are masked or left out by
+default, with a warning; `keep_private => 1`, or a list such as `['id']`, keeps them. The header
+of a FITS file is written as it is.
+
 See `perldoc PDL::IO::Zarr` for the options.
 
 ## Why Zarr
@@ -79,6 +84,8 @@ Checked by the tests in `t/`:
 - The header of an ndarray written as attributes and read back (`t/07_hdr.t`): FITS keywords
   used by `t_fits` of PDL::Transform after reading, a header from `rfits` (with and without
   Astro::FITS::Header), `attributes` given together with a header.
+- Personal information masked by default and kept with `keep_private` (`t/08_private.t`):
+  BIDS/DICOM keys, the EDF+ subject field, file paths.
 - Non-ASCII text in attributes and `dimension_names` (`t/06_text.t`).
 - Python's zarr reads what this module writes, including `zstd` with the frame checksum
   (`t/04_python_reads.t`; skipped when Python with zarr 3.x is not found, `ZARR_PYTHON`

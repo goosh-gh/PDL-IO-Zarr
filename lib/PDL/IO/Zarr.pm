@@ -9,6 +9,7 @@ package PDL::IO::Zarr;
 
 use strict;
 use warnings;
+use utf8;    # 名前のキー(氏名 など)の正規表現
 use Carp qw(croak carp);
 use Config;
 use PDL::Lite;
@@ -350,7 +351,7 @@ sub write {
     croak "write: first argument must be an ndarray" unless ref($x) && eval { $x->isa('PDL') };
     my %known = map { $_ => 1 } qw(chunks shards index_location index_crc32c compressor level checksum crc32c
                                    endian transpose codecs fill_value dimension_names attributes overwrite
-                                   skip_fill_chunks data_type hdr);
+                                   skip_fill_chunks data_type hdr keep_private);
     for (keys %o) { croak "write: unknown option '$_'" unless $known{$_} }
 
     my @pd = $x->dims;
@@ -413,14 +414,23 @@ sub write {
     croak "write: dimension_names has the wrong length" if $dn && @$dn != $nd;
 
     # ndarray のヘッダと attributes を合わせる(同じキーは attributes が優先)
+    # 個人の情報は伏せる。FITS ファイルのヘッダ(SIMPLE か XTENSION がある)はそのまま書く
     my %attr = $o{hdr} // 1 ? _hdr_attributes($x) : ();
+    my $kp = $o{keep_private} // 0;
+    my @kinds = qw(name birthdate id path);
+    croak "write: keep_private must be 0, 1 or an array ref of @kinds" unless ref($kp) eq 'ARRAY' || $kp =~ /^[01]?$/;
+    my %keep = map { $_ => 1 } ref($kp) eq 'ARRAY' ? @$kp : $kp ? @kinds : ();
+    for my $k (sort keys %keep) {
+        croak "write: keep_private '$k' is not one of @kinds" unless grep { $_ eq $k } @kinds;
+    }
+    %attr = %{ _mask_private(\%attr, \%keep) } unless exists $attr{SIMPLE} || exists $attr{XTENSION};
     if (defined $o{attributes}) {
         croak "write: attributes must be a hash ref" unless ref($o{attributes}) eq 'HASH';
         for my $k (sort keys %{ $o{attributes} }) {
             my $why = _not_json($o{attributes}{$k});
             croak "write: attribute '$k' cannot be stored: $why" if $why;
         }
-        %attr = (%attr, %{ $o{attributes} });
+        %attr = (%attr, %{ _mask_private($o{attributes}, \%keep) });
     }
 
     my ($store, $old) = (PDL::IO::Zarr::Store->new($path));
@@ -494,6 +504,104 @@ sub _hdr_attributes {
         $a{$k} = $v;
     }
     return %a;
+}
+
+# 個人の情報を伏せた写しを返す(元のハッシュは変えない)。伏せるのは %$keep に無い種類。
+#   name       名前(PatientName・subject_name・first_name・氏名 など)           -> '#### ####'
+#   birthdate  生年月日(PatientBirthDate・birthdate・dob・生年月日 など)        -> '####'
+#   id         患者番号(PatientID・患者番号・MRN など)。subject_id・participant_id は、5 桁以上の
+#              数字を含むときだけ(S01 のような研究用の番号は残す)               -> '####'
+#   path       ファイルの場所(file・path などのキーと、絶対パスを含む文字列)    -> キーごと書かない
+# subject・patient の文字列は _private_subject を参照。キーは大文字小文字と区切りを問わない
+my %MASK = (name => '#### ####', birthdate => '####', id => '####');
+my $PERSON = qr/(?:patient|subject|participant)s?/;
+my %PRIVATE_KEY = (
+    name => qr/^(?:$PERSON(?:full|first|last|middle|family|given|birth|mothers?birth)?names?
+                 |other${PERSON}names?|(?:full|first|last|middle|family|given)names?|00100010
+                 |(?:患者|被験者|被検者)?(?:氏名|名前|姓名)|(?:患者|被験者|被検者)名)$/x,
+    birthdate => qr/^(?:$PERSON?(?:birth(?:date|day|time)?|dateofbirth|dob)|0010003[02]
+                 |(?:患者|被験者|被検者)?(?:生年月日|誕生日))$/x,
+    id => qr/^(?:(?:other)?patients?(?:ids?|numbers?|nos?|codes?)|hospital(?:id|number|no)|mrn
+                 |medicalrecord(?:number|no|id)|00100020|(?:患者|カルテ|診察券)(?:番号|id))$/x,
+);
+my $CODE_KEY = qr/^(?:subject|participant)s?(?:ids?|numbers?|nos?|codes?)$/;
+my $PATH_KEY = qr/(?:^|_)(?:file|path|filename|filepath|basename|dir|directory|dirname|folder)s?$/;
+
+sub _mask_private {
+    my ($v, $keep, $path) = (@_[0, 1], $_[2] // '');
+    return [map { _mask_private($_, $keep, $path) } @$v] if ref($v) eq 'ARRAY';
+    return $v unless ref($v) eq 'HASH';
+    my $in_person = $path =~ m{(?:^|/)$PERSON(?:[_ ]?info)?$}i;
+    my %out;
+    for my $k (sort keys %$v) {
+        my $x = $v->{$k};
+        my $where = length $path ? "$path/$k" : $k;
+        my $c = "$k";
+        utf8::decode($c) unless $c =~ /[^\x00-\xff]/;
+        (my $words = $c) =~ s/(?<=[a-z0-9])(?=[A-Z])|[\s.\-]+/_/g;    # SourceFile -> source_file
+        ($c = lc $c) =~ s/[\s_.\-']+//g;
+        if (!$keep->{path} && (lc($words) =~ $PATH_KEY ? _any_text($x) : _any_text($x, \&_is_path))) {
+            carp "write: '$where' is left out: it is a file path (keep_private => ['path'] keeps it)";
+            next;
+        }
+        my ($kind) = grep { $c =~ $PRIVATE_KEY{$_} } sort keys %PRIVATE_KEY;
+        $kind //= 'name' if $in_person && $c eq 'name';
+        $kind //= 'id' if $c =~ $CODE_KEY && _any_text($x, sub { $_[0] =~ /\d{5}/ });
+        my $new = $kind ? ($keep->{$kind} ? $x : _mask_all($x, $MASK{$kind}))
+                : $c =~ /^$PERSON$/ && defined $x && !ref $x ? _private_subject($x, $keep, $c =~ /^patient/)
+                : _mask_private($x, $keep, $where);
+        # 伏せたことを知らせる(元の値は表示しない)
+        carp "write: '$where' holds personal information and is masked (see keep_private)"
+            if ($kind || !ref $new) && _flat($new) ne _flat($x);
+        $out{$k} = $new;
+    }
+    return \%out;
+}
+
+# ハッシュ・配列の中の値を 1 つの文字列に並べる(伏せる前と後を比べるため)
+sub _flat {
+    my ($v) = @_;
+    return join "\0", map { _flat($_) } @$v if ref($v) eq 'ARRAY';
+    return join "\0", map { _flat($v->{$_}) } sort keys %$v if ref($v) eq 'HASH';
+    return $v // '';
+}
+
+# 文字列、または配列の中の文字列に、空でなく $test を満たすものがあるか(ハッシュの中は見ない)
+sub _any_text {
+    my ($v, $test) = @_;
+    if (ref($v) eq 'ARRAY') { for (@$v) { return 1 if _any_text($_, $test) } return 0 }
+    return 0 if !defined $v || ref $v || $v eq '';
+    return $test ? ($test->($v) ? 1 : 0) : 1;
+}
+
+# 絶対パスを含むか: /a/b、~/a、C:\a、file://(URL の中の / は数えない)
+sub _is_path { $_[0] =~ m{(?:^|[\s"'=,;(\[])(?:/[^/\s]+/[^/\s]|~[\w.\-]*/|[A-Za-z]:[\\/]|\\\\\w)|file://}i }
+
+sub _mask_all {
+    my ($v, $mask) = @_;
+    return [map { _mask_all($_, $mask) } @$v] if ref($v) eq 'ARRAY';
+    return { map { $_ => _mask_all($v->{$_}, $mask) } keys %$v } if ref($v) eq 'HASH';
+    # 空・EDF+ の 'X'・匿名化済みのものはそのまま
+    return $v if !defined $v || ref $v || $v =~ m{^\s*(?:x|n/?a|anon\w*|[#*]+(?:\s+[#*]+)*)?\s*$}i;
+    return $mask;
+}
+
+# subject・patient の文字列。EDF+ の形 'code sex birthdate name' なら欄ごとに伏せる。番号に見えるもの
+# (数字を含み空白が無い)は番号、それ以外は名前かもしれないものとして扱う
+sub _private_subject {
+    my ($v, $keep, $patient) = @_;
+    my $code = sub {
+        return $_[0] if $keep->{id} || !($patient || $_[0] =~ /\d{5}/);
+        return _mask_all($_[0], $MASK{id});
+    };
+    if ($v =~ /^(\S+) ([MFX]) (\d\d-[A-Za-z]{3}-\d{4}|X|#+) (#+ #+|\S+)( .*)?$/) {
+        my ($id, $sex, $birth, $name, $rest) = ($1, $2, $3, $4, $5 // '');
+        $birth = _mask_all($birth, $MASK{birthdate}) unless $keep->{birthdate};
+        $name = _mask_all($name, $MASK{name}) unless $keep->{name};
+        return join(' ', $code->($id), $sex, $birth, $name) . $rest;
+    }
+    return $code->($v) if $v =~ /^\S*\d\S*$/;
+    return $keep->{name} ? $v : _mask_all($v, $MASK{name});
 }
 
 # 値を JSON で書けないときはその理由、書けるときは undef
@@ -697,6 +805,9 @@ for an unsharded one). See L</HEADERS AND UNITS>.
   fill_value       default 0; complex as [re, im]
   dimension_names  names in PDL dim order
   hdr              write the header of the ndarray as attributes (default 1; 0 to leave it out)
+  keep_private     personal information is masked by default (see PERSONAL INFORMATION
+                   below). 1 keeps all of it; ['name'], ['birthdate'], ['id'], ['path'] or
+                   several of these keep only those kinds
   attributes       hash of attributes, added to those from the header; for the same key,
                    the value given here is written. Non-ASCII text (names and values, also in
                    dimension_names) may be character strings (use utf8) or UTF-8 bytes; both
@@ -739,6 +850,37 @@ Values are strings, numbers, booleans, C<undef>, and arrays and hashes of these.
 another value (an ndarray, a code reference, a number that is NaN or infinite) is left out with a
 warning; in C<attributes> it is an error. Strings stay strings: C<rfits> returns numbers such as
 C<CDELT1> as strings, and they are written as strings.
+
+=head1 PERSONAL INFORMATION
+
+By default C<wzarr> does not write the personal information it recognizes in the header and in
+C<attributes>, at any depth:
+
+  kind        keys, for example                          written as
+  name        PatientName, subject_name, first_name      #### ####
+  birthdate   PatientBirthDate, birthdate, dob           ####
+  id          PatientID, patient_number, MRN             ####
+  path        file, SourceFile, _bids_file, and any      left out, with its key
+              text holding an absolute path
+
+Upper and lower case and separators in the keys do not matter. Each masked value gives a warning
+that does not show it. The header of the ndarray in memory is not changed.
+
+Codes used in a study (C<S01>, C<sub-012>) under C<subject>, C<subject_id> or C<participant_id>
+are kept, unless they contain five or more digits in a row, which are taken as a patient number.
+A string under C<subject> or C<patient> in the EDF+ form C<code sex birthdate name> is masked
+field by field, and text there that is not a code is taken as a name.
+
+C<keep_private> keeps what is needed:
+
+  wzarr($x, $path, keep_private => ['id']);             # patient numbers are written
+  wzarr($x, $path, keep_private => ['id', 'path']);
+  wzarr($x, $path, keep_private => 1);                  # everything is written
+
+The header of a FITS file (with the keyword C<SIMPLE> or C<XTENSION>) is written as it is.
+
+The keys decide, so this is not a complete anonymization: names inside other text, relative
+paths under other keys, dates of recording, age and sex are written as they are.
 
 =head1 METHODS
 

@@ -30,7 +30,23 @@ our %DTYPE = (
 # PDL の型の名前 => data_type(書き込みで使う。byte は uint8)
 our %DTYPE_OF_PDL = map { $DTYPE{$_}[0] => $_ } grep { $_ ne 'bool' } keys %DTYPE;
 
-sub json { JSON::PP->new->canonical->pretty->allow_nonref }
+# 非 ASCII の文字は \uXXXX で書く(zarr-python と同じ。文字コードに左右されない)
+sub json { JSON::PP->new->canonical->pretty->allow_nonref->ascii }
+
+# 文字列の値とキーを文字の列にそろえる。'use utf8' の無いスクリプトの 'µV' は UTF-8 のバイト列なので、
+# 非 ASCII を含み UTF-8 として正しいバイト列は文字に直す。'use utf8' の下の 'µV'(\xB5)は UTF-8 として
+# 正しくないので、そのまま文字として扱われる。数はそのまま返す(写しで調べ、数を文字列に変えない)
+sub _chars {
+    my ($v) = @_;
+    return $v unless defined $v;
+    if (ref($v) eq 'HASH')  { return { map { _chars($_) => _chars($v->{$_}) } keys %$v } }
+    if (ref($v) eq 'ARRAY') { return [map { _chars($_) } @$v] }
+    return $v if ref $v;
+    my $c = "$v";
+    return $v unless $c =~ /[^\x00-\x7f]/;
+    utf8::decode($c) unless $c =~ /[^\x00-\xff]/;    # UTF-8 として正しくなければ変わらない
+    return $c;
+}
 
 # zarr.json を読む JSON のデコーダ。Cpanel::JSON::XS があればそれ(開く時間が約 1/10 になる。
 # 1 時間の配列の 30 秒窓を開いて読む時間のうち約 0.4 ms が JSON::PP の解析だった)、無ければ JSON::PP。
@@ -57,6 +73,9 @@ sub _is_uint_list {
 sub parse {
     my ($text, $where) = @_;
     $where //= 'zarr.json';
+    # ファイルのバイト列(UTF-8)を文字にする。0.03 までが 'use utf8' の下の 'µV' を 1 バイトで書いた、
+    # UTF-8 として正しくないファイルは変わらず、そのまま読める
+    utf8::decode($text);
     my $m = eval { $JSON_DECODER->decode($text) };
     croak "$where: not valid JSON: $@" unless ref($m) eq 'HASH';
     my $fmt = $m->{zarr_format} // 'missing';
@@ -120,10 +139,10 @@ sub to_json {
         chunk_key_encoding => { name => 'default', configuration => { separator => '/' } },
         fill_value  => encode_fill($a{data_type}, $a{fill_value}),
         codecs      => $a{codecs},
-        attributes  => $a{attributes} // {},
+        attributes  => _chars($a{attributes} // {}),
         storage_transformers => [],
     );
-    $m{dimension_names} = $a{dimension_names} if $a{dimension_names};
+    $m{dimension_names} = _chars($a{dimension_names}) if $a{dimension_names};
     return json()->encode(\%m);
 }
 

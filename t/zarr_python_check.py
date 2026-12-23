@@ -30,6 +30,8 @@ for c in man:
                 why.append('window differs')
         if 'dimension_names' in c and list(z.metadata.dimension_names or []) != c['dimension_names']:
             why.append(f'dimension_names {z.metadata.dimension_names}')
+        if 'attributes' in c and dict(z.attrs) != c['attributes']:
+            why.append(f'attributes {ascii(dict(z.attrs))}')
         print(('not ok ' + name + ' ' + '; '.join(why)) if why else 'ok ' + name)
     except Exception as e:
         print(f'not ok {name} {type(e).__name__}: {e}')

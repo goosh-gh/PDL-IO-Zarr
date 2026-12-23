@@ -3,6 +3,7 @@
 #   ZARR_PYTHON=~/venv/zarr/bin/python prove -l t/04_python_reads.t
 use strict;
 use warnings;
+use utf8;
 use Test::More;
 use PDL::LiteF;
 use PDL::IO::Zarr qw(wzarr);
@@ -47,6 +48,11 @@ add('big_transpose', $s, chunks => [3, 250], compressor => 'gzip', endian => 'bi
 add('nd3_transpose', long(sequence(6, 5, 4)), chunks => [4, 2, 3], compressor => 'none', transpose => [2, 0, 1]);
 add('eeg', $s, chunks => [4, 250], compressor => 'gzip', dimension_names => ['channel', 'time'],
     attributes => { sampling_rate_hz => 500 }, _extra => { window => [240, 760], dimension_names => ['time', 'channel'] });
+{
+    my %at = (units => 'µV', name => '電位', sampling_rate_hz => 500);    # zarr.json の文字コード
+    add('text', $s, compressor => 'none', attributes => \%at, dimension_names => ['チャンネル', 'time'],
+        _extra => { attributes => \%at, dimension_names => ['time', 'チャンネル'] });
+}
 add('fill_skip', zeroes(float, 4, 9) + 1.25, chunks => [2, 2], fill_value => 1.25, skip_fill_chunks => 1, compressor => 'none');
 add('crc32c', $s, chunks => [4, 250], compressor => 'gzip', crc32c => 1) unless $need_crc;
 # シャード(既定のインデックスは bytes + crc32c なので、Python 側に crc32c が要る)

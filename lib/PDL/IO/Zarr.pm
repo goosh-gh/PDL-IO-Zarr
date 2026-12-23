@@ -646,7 +646,9 @@ C<chunks> is the inner chunk of a sharded array, C<shards> is empty for an unsha
                    with shards, the codecs of the inner chunks)
   fill_value       default 0; complex as [re, im]
   dimension_names  names in PDL dim order
-  attributes       hash of attributes
+  attributes       hash of attributes. Non-ASCII text (names and values, also in
+                   dimension_names) may be character strings (use utf8) or UTF-8 bytes; both
+                   are stored as the same JSON text and read back as character strings
   skip_fill_chunks do not write chunks that are entirely fill_value
   overwrite        remove an existing array at $path first
 

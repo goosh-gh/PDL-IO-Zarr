@@ -79,6 +79,11 @@ for my $t (qw(sbyte byte short ushort long ulong longlong ulonglong float double
     wzarr($x * 2, $p, chunks => [3, 500], compressor => 'none', overwrite => 1);
     ok(!-e "$p/c/3", 'old chunks removed on overwrite');
     same(rzarr($p), $x * 2, 'overwritten array');
+    # 引数の誤りで書けないときは、overwrite => 1 でも前の配列が残る
+    for my $bad ([attributes => { f => sub { 1 } }], [fill_value => 1.5], [codecs => [{ name => 'nosuch' }]]) {
+        dies_ok { wzarr($x, $p, compressor => 'none', overwrite => 1, @$bad) } "bad $bad->[0] dies";
+        same(rzarr($p), $x * 2, "bad $bad->[0]: the old array is still there");
+    }
 }
 
 # 既定のチャンク: 最後の次元だけ切る

@@ -412,10 +412,10 @@ sub write {
     my $dn = $o{dimension_names};
     croak "write: dimension_names has the wrong length" if $dn && @$dn != $nd;
 
-    my $store = PDL::IO::Zarr::Store->new($path);
+    my ($store, $old) = (PDL::IO::Zarr::Store->new($path));
     if ($store->exists('zarr.json')) {
         croak "write: $path already holds a Zarr array (pass overwrite => 1)" unless $o{overwrite};
-        $store->clear_array;
+        $old = 1;
     }
     my $json = PDL::IO::Zarr::Meta::to_json(
         shape => [reverse @pd], chunk_shape => [reverse @grid], data_type => $dt,
@@ -431,6 +431,7 @@ sub write {
     my @orders = map { _transpose_order($_, $nd, "$path/zarr.json") } @{ $self->{aa} };
     my $enc = sub { $self->_encode_chunk($x, $_[0], \@pc, \@pd, $fillchunk, \@orders, $o{skip_fill_chunks}) };
 
+    $store->clear_array if $old;    # 引数の検査がすべて済んでから、前の配列を消す
     $store->set('zarr.json', $json);
     return $self if grep { $_ == 0 } @pd;
 

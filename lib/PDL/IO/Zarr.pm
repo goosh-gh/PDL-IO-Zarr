@@ -895,11 +895,11 @@ Zarr v3 specification: L<https://zarr-specs.readthedocs.io/en/latest/v3/core/ind
 
 =head1 AUTHOR
 
-Goosh CPAN E<lt>goosh@cpan.orgE<gt>
+goosh_cpan E<lt>goosh@cpan.orgE<gt>
 
 =head1 COPYRIGHT AND LICENSE
 
-Copyright (c) 2026 by Goosh CPAN.
+Copyright (c) 2026 by goosh_cpan.
 
 This is free software; you can redistribute it and/or modify it under the same terms as the
 Perl 5 programming language system itself. See the file F<LICENSE>.

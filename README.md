@@ -245,4 +245,4 @@ shard index when writing shards; `index_crc32c => 0` writes it without).
 
 ## License
 
-Copyright (c) 2026 by Goosh CPAN. The same terms as Perl 5 itself; see `LICENSE`.
+Copyright (c) 2026 by goosh_cpan. The same terms as Perl 5 itself; see `LICENSE`.

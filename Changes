@@ -17,6 +17,9 @@ Revision history for PDL::IO::Zarr
     - tools/make_zarr_testdata_eeg.pl makes one channel at a time, which takes less memory. The
       data differ from those of 0.03 for the same seed.
     - t/01 runs with PDL before 2.105 again (it used isnan).
+    - crc32c, which the index of a shard uses by default, no longer needs Digest::CRC: without it
+      the checksum is computed in Perl. perl Makefile.PL lists the recommended modules that are
+      missing.
     - LICENSE.
 
 0.03  2026-12-11

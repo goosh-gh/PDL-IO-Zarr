@@ -16,6 +16,7 @@ t/05_window_layouts.t
 t/06_text.t
 t/07_hdr.t
 t/08_private.t
+t/09_crc32c.t
 t/data/big_endian.raw
 t/data/big_endian.zarr/c/0/0
 t/data/big_endian.zarr/c/0/1

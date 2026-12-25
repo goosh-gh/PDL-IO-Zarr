@@ -24,11 +24,35 @@ sub have_zstd {
 my $HAVE_CRC;
 sub _crc32c {
     $HAVE_CRC //= eval { require Digest::CRC; 1 } ? 1 : 0;
-    croak "the crc32c codec needs Digest::CRC" unless $HAVE_CRC;
+    return _crc32c_perl($_[0]) unless $HAVE_CRC;
     my $d = Digest::CRC->new(width => 32, init => 0xffffffff, xorout => 0xffffffff,
                              refin => 1, refout => 1, poly => 0x1EDC6F41, cont => 0);
     $d->add($_[0]);
     return $d->digest;
+}
+
+# Digest::CRC が無いときの CRC-32C。4 バイトずつ表を引く(slicing-by-4)。zlib の crc32 は多項式が違うので使えない
+my @CRC_T;
+sub _crc32c_perl {
+    if (!@CRC_T) {
+        my @t = map { my $c = $_; $c = $c & 1 ? ($c >> 1) ^ 0x82F63B78 : $c >> 1 for 1 .. 8; $c } 0 .. 255;
+        push @CRC_T, \@t;
+        push @CRC_T, [map { $t[$_ & 255] ^ ($_ >> 8) } @{ $CRC_T[-1] }] for 1 .. 3;
+    }
+    my ($t0, $t1, $t2, $t3) = @CRC_T;
+    my $n = length $_[0];
+    my $c = 0xFFFFFFFF;
+    # unpack の一覧が大きくならないよう、64 kB ずつ
+    for (my $o = 0; $o < $n; $o += 65536) {
+        my $s = substr($_[0], $o, 65536);
+        my $tail = length($s) % 4 ? substr($s, -(length($s) % 4), length($s) % 4, '') : '';
+        for my $w (unpack 'V*', $s) {
+            $c ^= $w;
+            $c = $t3->[$c & 255] ^ $t2->[($c >> 8) & 255] ^ $t1->[($c >> 16) & 255] ^ $t0->[$c >> 24];
+        }
+        $c = $t0->[($c ^ $_) & 255] ^ ($c >> 8) for unpack 'C*', $tail;
+    }
+    return $c ^ 0xFFFFFFFF;
 }
 
 # split_codecs(\@codecs) -> (\@array_to_array, $array_to_bytes, \@bytes_to_bytes)

@@ -748,7 +748,7 @@ them in Zarr order (reversed).
 
 Data types: bool (read as byte), int8 to int64, uint8 to uint64, float32, float64, complex64,
 complex128. Codecs: C<bytes> (little or big endian), C<transpose>, C<gzip>, C<zstd>
-(needs L<Compress::Stream::Zstd>), C<crc32c> (needs L<Digest::CRC>). Chunk key encodings
+(needs L<Compress::Stream::Zstd>), C<crc32c> (faster with L<Digest::CRC>). Chunk key encodings
 C<default> (separator C</> or C<.>) and C<v2>. Partial edge chunks, and C<fill_value> for
 chunks with no file.
 
@@ -792,12 +792,12 @@ for an unsharded one). See L</HEADERS AND UNITS>.
                    chunks, written in C order. Inner chunks outside the array are left empty,
                    and a shard with no inner chunk written has no file
   index_location   'end' (default) or 'start': where the shard index goes
-  index_crc32c     add crc32c to the shard index (default 1, as zarr-python; needs Digest::CRC)
+  index_crc32c     add crc32c to the shard index (default 1, as zarr-python)
   compressor       'zstd' (default when Compress::Stream::Zstd is installed, else 'gzip'),
                    'gzip' or 'none'
   level            compression level (zstd default 0, gzip default 5)
   checksum         add a checksum to the zstd frames
-  crc32c           append the crc32c codec (needs Digest::CRC)
+  crc32c           append the crc32c codec (faster with Digest::CRC)
   endian           'little' (default) or 'big'
   transpose        order of a transpose codec, as Zarr (C-order) axes
   codecs           the codec list itself, in the zarr.json form (overrides the options above;

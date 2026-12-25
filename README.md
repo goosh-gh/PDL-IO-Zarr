@@ -226,10 +226,15 @@ PDL::IO::HDF5 0.762, on a new dataset:
 
 ## Requirements
 
-PDL (with Test::PDL, bundled from 2.094), JSON::PP, IO::Compress::Gzip. Optional:
-Cpanel::JSON::XS to parse `zarr.json` faster (used when installed),
-Compress::Stream::Zstd for the `zstd` codec, Digest::CRC for `crc32c` (also for the default
-shard index when writing shards; `index_crc32c => 0` writes it without).
+PDL (with Test::PDL, bundled from 2.094), JSON::PP, IO::Compress::Gzip.
+
+Recommended, used when installed (`perl Makefile.PL` says which are missing):
+
+| module | with it | without it |
+|---|---|---|
+| Compress::Stream::Zstd | the `zstd` codec, the default compressor | `zstd` cannot be read or written; the default is `gzip` |
+| Digest::CRC | `crc32c` computed in C | computed in Perl: the same values, about 15 times slower (37 ms for 1 MB on Linux x86_64). The index of a shard is small; `crc32c` on the chunks themselves takes noticeably longer |
+| Cpanel::JSON::XS | `zarr.json` is parsed faster | JSON::PP |
 
 ## Tools
 

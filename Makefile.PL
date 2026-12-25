@@ -2,6 +2,18 @@ use strict;
 use warnings;
 use ExtUtils::MakeMaker;
 
+# recommended modules: everything else works without them
+my @missing = grep { my $m = $_->[0]; !eval "require $m; 1" } (
+    ['Compress::Stream::Zstd', 'to read and write the zstd codec (without it the default compressor is gzip)'],
+    ['Digest::CRC',            'for a faster crc32c codec (without it crc32c is computed in Perl)'],
+    ['Cpanel::JSON::XS',       'to parse zarr.json faster'],
+);
+if (@missing) {
+    print "Recommended modules that are not installed:\n",
+        (map { sprintf "  %-24s %s\n", @$_ } @missing),
+        "PDL::IO::Zarr works without them. To install: cpan @{[map { $_->[0] } @missing]}\n\n";
+}
+
 WriteMakefile(
     NAME             => 'PDL::IO::Zarr',
     AUTHOR           => 'goosh_cpan <goosh@cpan.org>',

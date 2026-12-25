@@ -1,8 +1,8 @@
 package PDL::IO::Zarr::Codec;
 
-# Zarr v3 のコーデックの振り分けと、バイト列 → バイト列のコーデック(gzip・zstd・crc32c)。
-# PDL に依存しない(ファイルの層)。配列 → 配列(transpose)と配列 → バイト列(bytes)は
-# PDL::IO::Zarr の側で PDL を使って処理する。
+# Sorts out the codecs of Zarr v3, and does the bytes -> bytes codecs (gzip, zstd, crc32c).
+# Does not depend on PDL (the file layer). array -> array (transpose) and array -> bytes (bytes)
+# are done with PDL in PDL::IO::Zarr.
 
 use strict;
 use warnings;
@@ -31,7 +31,7 @@ sub _crc32c {
     return $d->digest;
 }
 
-# Digest::CRC が無いときの CRC-32C。4 バイトずつ表を引く(slicing-by-4)。zlib の crc32 は多項式が違うので使えない
+# CRC-32C when there is no Digest::CRC. Table lookup, 4 bytes at a time (slicing-by-4). crc32 of zlib has another polynomial
 my @CRC_T;
 sub _crc32c_perl {
     if (!@CRC_T) {
@@ -42,7 +42,7 @@ sub _crc32c_perl {
     my ($t0, $t1, $t2, $t3) = @CRC_T;
     my $n = length $_[0];
     my $c = 0xFFFFFFFF;
-    # unpack の一覧が大きくならないよう、64 kB ずつ
+    # 64 kB at a time, to keep the list from unpack small
     for (my $o = 0; $o < $n; $o += 65536) {
         my $s = substr($_[0], $o, 65536);
         my $tail = length($s) % 4 ? substr($s, -(length($s) % 4), length($s) % 4, '') : '';
@@ -56,7 +56,7 @@ sub _crc32c_perl {
 }
 
 # split_codecs(\@codecs) -> (\@array_to_array, $array_to_bytes, \@bytes_to_bytes)
-# 並びの規則(配列 → 配列 が 0 個以上、配列 → バイト列 がちょうど 1 個、バイト列 → バイト列 が 0 個以上)を検査する
+# Checks the order (0 or more array -> array, exactly 1 array -> bytes, 0 or more bytes -> bytes)
 sub split_codecs {
     my ($codecs, $where) = @_;
     $where //= 'zarr.json';
@@ -84,12 +84,12 @@ sub split_codecs {
     return (\@aa, $ab, \@bb);
 }
 
-# sharding(\@codecs, \@shard_shape) -> 検査済みのハッシュ。codecs が sharding_indexed 1 個でなければ undef
-#   chunk_shape(内側のチャンクの形、C 順)、per(シャードあたりの内側のチャンクの数、C 順)、n(その積)、
-#   codecs(内側のチャンクのコーデック、zarr.json の配列のまま)、index_bb(インデックスのバイト列 → バイト列)、
-#   index_endian、index_size(符号化したインデックスのバイト数)、index_at_end(1 か 0)
-# 仕様: シャードの形は内側のチャンクの形で割り切れる。インデックスは (per..., 2) の uint64(offset, nbytes)で、
-# 空のチャンクは両方 2^64-1。index_codecs の出力の長さは決まっていなければならない(bytes と crc32c だけを受け付ける)
+# sharding(\@codecs, \@shard_shape) -> checked hash; undef unless codecs is a single sharding_indexed
+#   chunk_shape (shape of the inner chunk, C order), per (inner chunks per shard, C order), n (their product),
+#   codecs (of the inner chunks, the array of zarr.json as it is), index_bb (bytes -> bytes codecs of the index),
+#   index_endian, index_size (bytes of the encoded index), index_at_end (1 or 0)
+# Spec: the shard shape is a multiple of the inner chunk shape. The index is uint64 (offset, nbytes) of shape (per..., 2),
+# both 2^64-1 for an empty chunk. The output size of index_codecs must be fixed (only bytes and crc32c are accepted)
 sub sharding {
     my ($codecs, $shard_shape, $where) = @_;
     $where //= 'zarr.json';
@@ -131,10 +131,10 @@ sub sharding {
              index_bb => \@ibb, index_endian => $ie, index_size => $isize, index_at_end => ($loc eq 'end' ? 1 : 0) };
 }
 
-our $EMPTY = 18446744073709551615;    # 2^64-1: 空の内側のチャンク
+our $EMPTY = 18446744073709551615;    # 2^64-1: an empty inner chunk
 
-# decode_index($sh, $bytes) -> [offset, nbytes, offset, nbytes, ...](内側のチャンクの C 順)。
-# 空のチャンクは offset が undef
+# decode_index($sh, $bytes) -> [offset, nbytes, offset, nbytes, ...] (C order of the inner chunks).
+# offset is undef for an empty chunk
 sub decode_index {
     my ($sh, $s, $where) = @_;
     croak "$where: shard index has " . length($s) . " bytes, expected $sh->{index_size}"
@@ -147,7 +147,7 @@ sub decode_index {
     return \@v;
 }
 
-# encode_index($sh, \@pairs) -> バイト列。@pairs は decode_index と同じ形(空は undef)
+# encode_index($sh, \@pairs) -> bytes. @pairs has the same form as in decode_index (undef for empty)
 sub encode_index {
     my ($sh, $v) = @_;
     my @w = @$v;
@@ -157,22 +157,22 @@ sub encode_index {
     return encode_bytes($sh->{index_bb}, pack($sh->{index_endian} eq 'little' ? 'Q<*' : 'Q>*', @w));
 }
 
-# decode_bytes(\@bb, $bytes) -> $bytes。@bb は zarr.json の順(書くときの順)で渡し、逆順に戻す
+# decode_bytes(\@bb, $bytes) -> $bytes. @bb is given in zarr.json order (the order of writing) and undone in reverse
 sub decode_bytes {
     my ($bb, $s, $where) = @_;
     $where //= 'chunk';
     for my $c (reverse @$bb) {
         my $n = $c->{name};
         if ($n eq 'gzip') {
-            # memGunzip は IO::Uncompress::Gunzip より速い(320 KB のチャンクで 1.26 ms 対 1.86 ms)。
-            # 末尾の CRC と長さを確かめ、壊れていれば undef を返す。引数を書き換えるので写しを渡す
+            # memGunzip is faster than IO::Uncompress::Gunzip (1.26 ms against 1.86 ms for a chunk of 320 KB).
+            # It checks the CRC and length at the end and returns undef if broken. It modifies its argument, so pass a copy
             my $in = $s;
             my $out = Compress::Zlib::memGunzip($in);
             croak "$where: gzip: " . ($Compress::Zlib::gzerrno || 'cannot decompress') unless defined $out;
             $s = $out;
         } elsif ($n eq 'zstd') {
             my $out = Compress::Stream::Zstd::decompress($s);
-            if (!defined $out) {    # 中身の長さが枠に書かれていないフレーム
+            if (!defined $out) {    # a frame that does not state the size of its content
                 my $d = Compress::Stream::Zstd::Decompressor->new;
                 $out = $d->decompress($s);
                 croak "$where: zstd: cannot decompress" unless defined $out;
@@ -189,7 +189,7 @@ sub decode_bytes {
     return $s;
 }
 
-# encode_bytes(\@bb, $bytes) -> $bytes(zarr.json の順にかける)
+# encode_bytes(\@bb, $bytes) -> $bytes (applied in zarr.json order)
 sub encode_bytes {
     my ($bb, $s) = @_;
     for my $c (@$bb) {
@@ -203,7 +203,7 @@ sub encode_bytes {
         } elsif ($n eq 'zstd') {
             my $level = $cf->{level} // 0;
             if ($cf->{checksum}) {
-                # Compress::Stream::Zstd は ZSTD_c_checksumFlag を export しないので、zstd.h の値(201)を渡す
+                # Compress::Stream::Zstd does not export ZSTD_c_checksumFlag, so pass its value in zstd.h (201)
                 require Compress::Stream::Zstd::Compressor;
                 my $z = Compress::Stream::Zstd::Compressor->new($level);
                 $z->set_parameter(201, 1);

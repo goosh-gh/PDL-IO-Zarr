@@ -1,7 +1,7 @@
 package PDL::IO::Zarr::Store;
 
-# ディレクトリに置いた Zarr の保存先(キー = ディレクトリからの相対パス)。
-# PDL に依存しない(ファイルの層)。
+# A Zarr store in a directory (key = path relative to the directory).
+# Does not depend on PDL (the file layer).
 
 use strict;
 use warnings;
@@ -21,7 +21,7 @@ sub root { $_[0]{root} }
 
 sub path { my ($s, $key) = @_; File::Spec->catfile($s->{root}, split m{/}, $key) }
 
-# get($key) -> バイト列。無ければ undef
+# get($key) -> bytes, or undef if there is none
 sub get {
     my ($s, $key) = @_;
     my $p = $s->path($key);
@@ -32,8 +32,8 @@ sub get {
     return $buf // '';
 }
 
-# reader($key) -> PDL::IO::Zarr::Store::Reader(size と read_at を持つ)。無ければ undef。
-# シャードのインデックスと、必要な内側のチャンクだけを読むのに使う
+# reader($key) -> PDL::IO::Zarr::Store::Reader (has size and read_at), or undef if there is none.
+# Used to read only the index of a shard and the inner chunks that are needed
 sub reader {
     my ($s, $key) = @_;
     my $p = $s->path($key);
@@ -44,7 +44,7 @@ sub reader {
 package PDL::IO::Zarr::Store::Reader;
 use Carp qw(croak);
 sub size { $_[0]{size} }
-# read_at($offset, $length) -> バイト列(ちょうど $length バイト。足りなければ croak)
+# read_at($offset, $length) -> bytes (exactly $length bytes; croaks if there are fewer)
 sub read_at {
     my ($r, $off, $len) = @_;
     croak "$r->{path}: range $off+$len is outside the file ($r->{size} bytes)" if $off < 0 || $off + $len > $r->{size};
@@ -60,9 +60,9 @@ sub read_at {
 }
 package PDL::IO::Zarr::Store;
 
-# set($key, $bytes): 1 つのバイト列を書く。set_parts($key, \@parts): バイト列の配列を、つながずに
-# 順に書いて 1 つのファイルにする(シャード 1 つ分の大きな文字列を作らないため)。どちらも一時ファイルに
-# 書いてから rename する。バイト列は $_[2] のまま使い、写しを作らない
+# set($key, $bytes): writes one byte string. set_parts($key, \@parts): writes an array of byte strings one after
+# another into one file, without joining them (no string as large as a shard). Both write to a temporary file
+# and then rename it. The bytes are used as $_[2], without making a copy
 sub set       { my $s = shift; $s->_write($_[0], [\$_[1]]) }
 sub set_parts { my ($s, $key, $parts) = @_; $s->_write($key, [map { \$_ } @$parts]) }
 
@@ -81,7 +81,7 @@ sub _write {
 
 sub exists { -e $_[0]->path($_[1]) }
 
-# 配列を書き直す前に、前の zarr.json とチャンクを消す
+# Removes the old zarr.json and chunks before the array is written again
 sub clear_array {
     my ($s) = @_;
     my $r = $s->{root};
@@ -92,7 +92,7 @@ sub clear_array {
         next if $e eq '.' || $e eq '..';
         my $p = File::Spec->catfile($r, $e);
         if ($e eq 'c' && -d $p) { remove_tree($p) }
-        elsif ($e =~ /^\d+(?:[.\/]\d+)*$/ && -f $p) { unlink $p }    # v2 形式のキー
+        elsif ($e =~ /^\d+(?:[.\/]\d+)*$/ && -f $p) { unlink $p }    # keys of the v2 form
     }
     closedir $dh;
 }

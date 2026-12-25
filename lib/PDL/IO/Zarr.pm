@@ -1,15 +1,15 @@
 package PDL::IO::Zarr;
 
-# Zarr v3 の配列を PDL の ndarray として読み書きする(配列の層)。
-# ファイルの層(zarr.json・圧縮・保存先)は PDL::IO::Zarr::Meta / ::Codec / ::Store で、PDL に依存しない。
+# Reads and writes Zarr v3 arrays as PDL ndarrays (the array layer).
+# The file layer (zarr.json, compression, store) is PDL::IO::Zarr::Meta / ::Codec / ::Store, which do not depend on PDL.
 #
-# 次元の向き: PDL の dims は Zarr の shape の逆順。Zarr の shape (N, 32) の配列は PDL の (32, N) になる。
-# メモリ上の並びは同じなので、チャンクのバイト列は並べ替えずにそのまま ndarray の中身になる。
-# この モジュールの API の引数(chunks・dimension_names・読み出す範囲)は、すべて PDL の次元の順で渡す。
+# Order of the dims: PDL dims are the Zarr shape reversed. A Zarr array of shape (N, 32) is (32, N) in PDL.
+# The memory layout is the same, so the bytes of a chunk become the data of an ndarray without reordering.
+# The arguments of this module's API (chunks, dimension_names, read ranges) are all given in PDL dim order.
 
 use strict;
 use warnings;
-use utf8;    # 名前のキー(氏名 など)の正規表現
+use utf8;    # for the Japanese key names in the regexes below
 use Carp qw(croak carp);
 use Config;
 use PDL::Lite;
@@ -28,13 +28,13 @@ our %EXPORT_TAGS = (Func => \@EXPORT_OK);
 
 my $NATIVE = ($Config{byteorder} =~ /^1234/) ? 'little' : 'big';
 
-# 同じ幅の符号なし整数(エンディアンの入れ替えに使う。bswap は複素数型では正しく動かない)
+# unsigned integer type of the same width (used to swap the byte order; bswap does not work correctly on complex types)
 my %UINT_OF_SIZE = (2 => 'ushort', 4 => 'ulong', 8 => 'ulonglong');
 my %BSWAP = (2 => \&PDL::bswap2, 4 => \&PDL::bswap4, 8 => \&PDL::bswap8);
 
 sub _type { PDL::Type->new($_[0]) }
 
-# ---------------------------------------------------------------- 開く
+# ---------------------------------------------------------------- open
 
 sub open {
     my ($class, $path) = @_;
@@ -47,7 +47,7 @@ sub open {
     return $self;
 }
 
-# コーデックを振り分ける。シャード(sharding_indexed)のときは、内側のチャンクを読み書きの単位(cshape)にする
+# Sort out the codecs. With shards (sharding_indexed), the inner chunk is the unit of reading and writing (cshape)
 sub _setup {
     my ($self, $where) = @_;
     my $m = $self->{meta};
@@ -71,9 +71,9 @@ sub _bytes_endian {
     return $e;
 }
 
-# PDL の次元の順
+# in PDL dim order
 sub dims            { reverse @{ $_[0]{meta}{shape} } }
-sub chunk_dims      { reverse @{ $_[0]{cshape} } }    # シャードのときは内側のチャンク
+sub chunk_dims      { reverse @{ $_[0]{cshape} } }    # the inner chunk when sharded
 sub shard_dims      { $_[0]{shard} ? reverse(@{ $_[0]{meta}{chunk_shape} }) : () }
 sub dimension_names { my $d = $_[0]{meta}{dimension_names}; $d ? reverse(@$d) : () }
 sub type            { _type($_[0]{meta}{pdl_type}) }
@@ -83,12 +83,12 @@ sub fill_value      { $_[0]{fill} }
 sub codecs          { $_[0]{meta}{codecs} }
 sub path            { $_[0]{path} }
 
-# ---------------------------------------------------------------- 範囲
+# ---------------------------------------------------------------- ranges
 
-# 範囲の指定を [lo, hi](両端を含む)の並びにする。PDL の次元の順。
-#   文字列: PDL の slice と同じ書き方の一部 ':'・'a:b'・'a:'・':b'・'a'・'(a)'(負は末尾から数える。
-#           '(a)' はその次元を落とす)。書いていない後ろの次元は全体
-#   配列リファレンス: [[lo, hi], undef, ...](undef は全体)
+# Turns a range into a list of [lo, hi] (both inclusive), in PDL dim order.
+#   string: part of the PDL slice syntax, ':', 'a:b', 'a:', ':b', 'a', '(a)' (negative counts from the end;
+#           '(a)' drops the dim). Trailing dims not given are read whole
+#   array ref: [[lo, hi], undef, ...] (undef is the whole dim)
 sub _ranges {
     my ($self, $spec) = @_;
     my @dims = $self->dims;
@@ -126,9 +126,9 @@ sub _ranges {
     return (\@r, \@drop);
 }
 
-# ---------------------------------------------------------------- 読み出し
+# ---------------------------------------------------------------- reading
 
-# read($spec) -> ndarray。$spec は _ranges を参照。省略すると全体
+# read($spec) -> ndarray. See _ranges for $spec; without it, the whole array
 sub read {
     my ($self, $spec) = @_;
     my $m = $self->{meta};
@@ -138,25 +138,25 @@ sub read {
     my $out = $self->_filled($m->{pdl_type}, map { $_->[1] - $_->[0] + 1 } @$r);
     delete $self->{_shard_cache};
 
-    if ($nd == 0) {    # 0 次元
+    if ($nd == 0) {    # 0 dims
         my $c = $self->_read_chunk([]);
         $out .= $c if defined $c;
         delete $self->{_shard_cache};
         return $out;
     }
-    # PDL の次元ごとのチャンクの添字の範囲
+    # range of chunk indices in each PDL dim
     my @ci = map { [int($r->[$_][0] / $pc[$_]), int($r->[$_][1] / $pc[$_])] } 0 .. $nd - 1;
     my @idx = map { $_->[0] } @ci;
-    # 転置が無く、チャンクのバイト列がそのまま PDL のメモリの並びになり、最後の次元以外で範囲が
-    # ちょうど 1 チャンク分(例: 全チャンネル × 時間のチャンクから全チャンネルの時間窓を読む)なら、
-    # 写す範囲はチャンクでも出力でも連続しているので、ndarray を作らずにバイト列のまま写す
+    # If there is no transpose, the bytes of a chunk are already the PDL memory layout, and the range covers
+    # exactly one chunk in every dim but the last (e.g. a time window of all channels from chunks of all channels
+    # x time), the part to copy is contiguous in both chunk and output: copy the bytes without making an ndarray
     my @od = $out->dims;
     my $direct = !@{ $self->{aa} } && ($self->{endian} eq $NATIVE || $m->{itemsize} / $m->{ncomp} == 1);
     for my $d (0 .. $nd - 2) {
         $direct &&= $od[$d] == $pc[$d] && $r->[$d][0] % $pc[$d] == 0;
     }
     my $L = $nd - 1;
-    my $row = $m->{itemsize}; $row *= $pc[$_] for 0 .. $nd - 2;    # 最後の次元の 1 つ分のバイト数
+    my $row = $m->{itemsize}; $row *= $pc[$_] for 0 .. $nd - 2;    # bytes per index of the last dim
     my $outref = $direct ? $out->get_dataref : undef;
     while (1) {
         my (@lo, @hi, @s);
@@ -181,7 +181,7 @@ sub read {
                 .= $chunk->slice(join ',', map { ($lo[$_] - $s[$_]) . ':' . ($hi[$_] - $s[$_]) } 0 .. $nd - 1)
                 if defined $chunk;
         }
-        # 次のチャンク(PDL の dim 0 = Zarr の最後の次元 が一番速く回る)
+        # next chunk (PDL dim 0 = the last Zarr dim runs fastest)
         my $d = 0;
         while ($d < $nd) {
             last if ++$idx[$d] <= $ci[$d][1];
@@ -191,7 +191,7 @@ sub read {
         last if $d == $nd;
     }
     $out->upd_data if $direct;
-    delete $self->{_shard_cache};    # シャードのファイルを閉じる
+    delete $self->{_shard_cache};    # closes the shard file
     if (@$drop) {
         my %dr = map { $_ => 1 } @$drop;
         $out = $out->slice(join ',', map { $dr{$_} ? '(0)' : ':' } 0 .. $nd - 1)->sever;
@@ -199,20 +199,20 @@ sub read {
     return $out;
 }
 
-# 型 $pt、次元 @dims の ndarray を fill_value で埋めて作る
+# Makes an ndarray of type $pt and dims @dims, filled with fill_value
 sub _filled {
     my ($self, $pt, @dims) = @_;
     my $out = zeroes(_type($pt), @dims);
     my $f = $self->{fill};
     if (ref $f) {
         $out .= PDL::czip($f->[0], $f->[1]) unless $f->[0] == 0 && $f->[1] == 0;
-    } elsif (!($f == 0)) {    # NaN もここに入る
+    } elsif (!($f == 0)) {    # NaN also comes here
         $out .= _scalar(_type($pt), $f);
     }
     return $out;
 }
 
-# 1 要素の ndarray(64 ビットの整数を double を通さずに作る)
+# ndarray of one element (makes 64-bit integers without going through double)
 sub _scalar {
     my ($t, $v) = @_;
     my $name = "$t";
@@ -225,7 +225,7 @@ sub _scalar {
     return pdl($t, $v);
 }
 
-# チャンク(PDL の次元の順の添字)を読み、PDL の次元の順の ndarray で返す。ファイルが無ければ undef
+# Reads a chunk (index in PDL dim order) and returns an ndarray in PDL dim order; undef if there is no file
 sub _read_chunk {
     my ($self, $pidx) = @_;
     my $m = $self->{meta};
@@ -233,7 +233,7 @@ sub _read_chunk {
     return undef unless defined $bytes;
     $bytes = PDL::IO::Zarr::Codec::decode_bytes($self->{bb}, $bytes, $where);
 
-    # 配列 → 配列 の各段の形(C 順)
+    # shape at each array -> array step (C order)
     my @shapes = ([@{ $self->{cshape} }]);
     my @orders;
     for my $c (@{ $self->{aa} }) {
@@ -247,7 +247,7 @@ sub _read_chunk {
     croak "$where: decoded chunk has " . length($bytes) . " bytes, expected $want" unless length($bytes) == $want;
 
     my $p = _from_bytes($bytes, $m, $self->{endian}, reverse @cshape);
-    # 転置を逆順に戻す
+    # undo the transposes in reverse order
     for my $o (reverse @orders) {
         my $k = @$o;
         my @perm;
@@ -257,8 +257,8 @@ sub _read_chunk {
     return $p;
 }
 
-# チャンク(PDL の次元の順の添字)の符号化されたバイト列と、エラー表示用の場所。無ければ (undef, 場所)
-# シャードのときは、シャードのインデックスを読み(直前と同じシャードなら使い回す)、その内側のチャンクの範囲だけを読む
+# Encoded bytes of a chunk (index in PDL dim order), and its location for error messages. (undef, location) if missing
+# With shards, reads the shard index (reused while the shard stays the same), then only the byte range of the inner chunk
 sub _chunk_bytes {
     my ($self, $pidx) = @_;
     my $m = $self->{meta};
@@ -267,10 +267,10 @@ sub _chunk_bytes {
         my $key = PDL::IO::Zarr::Meta::chunk_key($m, reverse @$pidx);
         return ($self->{store}->get($key), "$self->{path}/$key");
     }
-    my @per = reverse @{ $sh->{per} };    # PDL の次元の順
+    my @per = reverse @{ $sh->{per} };    # in PDL dim order
     my @sidx;
     my ($lin, $stride) = (0, 1);
-    for my $d (0 .. $#$pidx) {            # 内側のチャンクの C 順の通し番号: PDL の dim 0 が一番速く回る
+    for my $d (0 .. $#$pidx) {            # C-order serial number of the inner chunk: PDL dim 0 runs fastest
         my $s = int($pidx->[$d] / $per[$d]);
         push @sidx, $s;
         $lin += ($pidx->[$d] - $s * $per[$d]) * $stride;
@@ -306,7 +306,7 @@ sub _transpose_order {
     return [@$o];
 }
 
-# バイト列(エンディアン $e)から、型 $m->{pdl_type}、次元 @dims の ndarray を作る
+# Makes an ndarray of type $m->{pdl_type} and dims @dims from bytes of endianness $e
 sub _from_bytes {
     my ($bytes, $m, $e, @dims) = @_;
     my $half = $m->{itemsize} / $m->{ncomp};
@@ -323,7 +323,7 @@ sub _from_bytes {
     return $p;
 }
 
-# ndarray(物理的な、PDL の次元の順)から、エンディアン $e のバイト列を作る
+# Makes bytes of endianness $e from an ndarray (physical, in PDL dim order)
 sub _to_bytes {
     my ($p, $m, $e) = @_;
     my $half = $m->{itemsize} / $m->{ncomp};
@@ -338,14 +338,14 @@ sub _to_bytes {
     return $bytes;
 }
 
-# ---------------------------------------------------------------- 書き込み
+# ---------------------------------------------------------------- writing
 
 my %COMPRESSOR = (
     zstd => sub { { name => 'zstd', configuration => { level => $_[0] // 0, checksum => ($_[1] ? JSON::PP::true : JSON::PP::false) } } },
     gzip => sub { { name => 'gzip', configuration => { level => $_[0] // 5 } } },
 );
 
-# write($class, $pdl, $path, %opt)。オプションは wzarr を参照
+# write($class, $pdl, $path, %opt). See wzarr for the options
 sub write {
     my ($class, $x, $path, %o) = @_;
     croak "write: first argument must be an ndarray" unless ref($x) && eval { $x->isa('PDL') };
@@ -385,7 +385,7 @@ sub write {
     croak "write: endian must be 'little' or 'big'" unless $endian eq 'little' || $endian eq 'big';
     my @codecs;
     if ($o{codecs}) {
-        @codecs = @{ $o{codecs} };    # シャードのときは内側のチャンクのコーデック
+        @codecs = @{ $o{codecs} };    # with shards, the codecs of the inner chunks
     } else {
         if ($o{transpose}) {
             croak "write: transpose must be a list of $nd C-order axes" unless ref($o{transpose}) eq 'ARRAY';
@@ -399,7 +399,7 @@ sub write {
         }
         push @codecs, { name => 'crc32c' } if $o{crc32c};
     }
-    my @grid = @pc;    # zarr.json の chunk_grid(シャードのときはシャードの形)
+    my @grid = @pc;    # chunk_grid of zarr.json (the shard shape when sharded)
     if (@ps) {
         my $loc = $o{index_location} // 'end';
         croak "write: index_location must be 'end' or 'start'" unless $loc eq 'end' || $loc eq 'start';
@@ -413,8 +413,8 @@ sub write {
     my $dn = $o{dimension_names};
     croak "write: dimension_names has the wrong length" if $dn && @$dn != $nd;
 
-    # ndarray のヘッダと attributes を合わせる(同じキーは attributes が優先)
-    # 個人の情報は伏せる。FITS ファイルのヘッダ(SIMPLE か XTENSION がある)はそのまま書く
+    # Merge the header of the ndarray and attributes (attributes wins for the same key).
+    # Personal information is masked. The header of a FITS file (it has SIMPLE or XTENSION) is written as it is
     my %attr = $o{hdr} // 1 ? _hdr_attributes($x) : ();
     my $kp = $o{keep_private} // 0;
     my @kinds = qw(name birthdate id path);
@@ -443,7 +443,7 @@ sub write {
         fill_value => $o{fill_value} // 0, codecs => \@codecs,
         attributes => \%attr, dimension_names => $dn ? [reverse @$dn] : undef,
     );
-    # 書いたものを読む側と同じ経路で検査し、その結果で書く
+    # Check what will be written through the same path as reading, and write with the result
     my $m = PDL::IO::Zarr::Meta::parse($json, "$path/zarr.json");
     my $self = bless { path => $path, store => $store, meta => $m }, $class;
     $self->_setup("$path/zarr.json");
@@ -452,7 +452,7 @@ sub write {
     my @orders = map { _transpose_order($_, $nd, "$path/zarr.json") } @{ $self->{aa} };
     my $enc = sub { $self->_encode_chunk($x, $_[0], \@pc, \@pd, $fillchunk, \@orders, $o{skip_fill_chunks}) };
 
-    $store->clear_array if $old;    # 引数の検査がすべて済んでから、前の配列を消す
+    $store->clear_array if $old;    # remove the old array only after all arguments have been checked
     $store->set('zarr.json', $json);
     return $self if grep { $_ == 0 } @pd;
 
@@ -464,11 +464,11 @@ sub write {
         });
         return $self;
     }
-    # シャード: 内側のチャンクを C 順(PDL の dim 0 が一番速い)に並べ、インデックスを付ける
+    # Shards: put the inner chunks in C order (PDL dim 0 fastest) and add the index
     my @per = reverse @{ $sh->{per} };
     _odometer(\@nc, sub {
         my ($sidx) = @_;
-        # 内側のチャンクは配列に集め、つながずに順に書く(シャード 1 つ分の大きな文字列を作らない)
+        # Collect the inner chunks in an array and write them one after another without joining (no string as large as a shard)
         my ($off, @parts, @pairs) = (0);
         _odometer(\@per, sub {
             my $bytes = $enc->([map { $sidx->[$_] * $per[$_] + $_[0][$_] } 0 .. $nd - 1]);
@@ -480,7 +480,7 @@ sub write {
                 push @pairs, undef, undef;
             }
         });
-        return unless @parts;    # 中身の無いシャードはファイルを作らない
+        return unless @parts;    # a shard with nothing in it has no file
         unless ($sh->{index_at_end}) {
             for (my $i = 0; $i < @pairs; $i += 2) { $pairs[$i] += $sh->{index_size} if defined $pairs[$i] }
         }
@@ -491,13 +491,13 @@ sub write {
     return $self;
 }
 
-# ndarray のヘッダのうち zarr.json の attributes に書くもの。hdr->{zarr} は rzarr が付けたファイルの情報
-# なので書かない。JSON にできない値は、データの書き込みを止めずに、警告して除く
+# The part of the ndarray's header that goes into the attributes of zarr.json. hdr->{zarr} is what rzarr says about
+# the file, so it is not written. A value that JSON cannot hold is left out with a warning; the data are still written
 sub _hdr_attributes {
     my ($x) = @_;
     my $h = $x->gethdr or return;
     my %a;
-    for my $k (sort keys %$h) {    # Astro::FITS::Header のタイドハッシュもここで普通のハッシュになる
+    for my $k (sort keys %$h) {    # this also turns the tied hash of Astro::FITS::Header into a plain hash
         next if $k eq 'zarr';
         my $v = $h->{$k};
         if (my $why = _not_json($v)) { carp "write: hdr key '$k' is left out: $why"; next }
@@ -506,13 +506,14 @@ sub _hdr_attributes {
     return %a;
 }
 
-# 個人の情報を伏せた写しを返す(元のハッシュは変えない)。伏せるのは %$keep に無い種類。
-#   name       名前(PatientName・subject_name・first_name・氏名 など)           -> '#### ####'
-#   birthdate  生年月日(PatientBirthDate・birthdate・dob・生年月日 など)        -> '####'
-#   id         患者番号(PatientID・患者番号・MRN など)。subject_id・participant_id は、5 桁以上の
-#              数字を含むときだけ(S01 のような研究用の番号は残す)               -> '####'
-#   path       ファイルの場所(file・path などのキーと、絶対パスを含む文字列)    -> キーごと書かない
-# subject・patient の文字列は _private_subject を参照。キーは大文字小文字と区切りを問わない
+# Returns a copy with personal information masked (the original hash is not changed). Masks the kinds not in %$keep:
+#   name       names (PatientName, subject_name, first_name, ...)                -> '#### ####'
+#   birthdate  dates of birth (PatientBirthDate, birthdate, dob, ...)            -> '####'
+#   id         patient numbers (PatientID, MRN, ...). subject_id and participant_id only when they
+#              have 5 or more digits in a row (study codes such as S01 are kept)  -> '####'
+#   path       file locations (keys such as file and path, text with an absolute path)  -> left out, with the key
+# The Japanese names of these keys are matched too. For subject and patient strings see _private_subject.
+# Upper and lower case and separators in the keys do not matter
 my %MASK = (name => '#### ####', birthdate => '####', id => '####');
 my $PERSON = qr/(?:patient|subject|participant)s?/;
 my %PRIVATE_KEY = (
@@ -550,7 +551,7 @@ sub _mask_private {
         my $new = $kind ? ($keep->{$kind} ? $x : _mask_all($x, $MASK{$kind}))
                 : $c =~ /^$PERSON$/ && defined $x && !ref $x ? _private_subject($x, $keep, $c =~ /^patient/)
                 : _mask_private($x, $keep, $where);
-        # 伏せたことを知らせる(元の値は表示しない)
+        # tell that it was masked (without showing the original value)
         carp "write: '$where' holds personal information and is masked (see keep_private)"
             if ($kind || !ref $new) && _flat($new) ne _flat($x);
         $out{$k} = $new;
@@ -558,7 +559,7 @@ sub _mask_private {
     return \%out;
 }
 
-# ハッシュ・配列の中の値を 1 つの文字列に並べる(伏せる前と後を比べるため)
+# Joins the values in a hash or array into one string (to compare before and after masking)
 sub _flat {
     my ($v) = @_;
     return join "\0", map { _flat($_) } @$v if ref($v) eq 'ARRAY';
@@ -566,7 +567,7 @@ sub _flat {
     return $v // '';
 }
 
-# 文字列、または配列の中の文字列に、空でなく $test を満たすものがあるか(ハッシュの中は見ない)
+# Is there a non-empty string that satisfies $test, in a string or in an array (does not look inside hashes)?
 sub _any_text {
     my ($v, $test) = @_;
     if (ref($v) eq 'ARRAY') { for (@$v) { return 1 if _any_text($_, $test) } return 0 }
@@ -574,20 +575,20 @@ sub _any_text {
     return $test ? ($test->($v) ? 1 : 0) : 1;
 }
 
-# 絶対パスを含むか: /a/b、~/a、C:\a、file://(URL の中の / は数えない)
+# Does it contain an absolute path: /a/b, ~/a, C:\a, file:// (a / inside a URL does not count)?
 sub _is_path { $_[0] =~ m{(?:^|[\s"'=,;(\[])(?:/[^/\s]+/[^/\s]|~[\w.\-]*/|[A-Za-z]:[\\/]|\\\\\w)|file://}i }
 
 sub _mask_all {
     my ($v, $mask) = @_;
     return [map { _mask_all($_, $mask) } @$v] if ref($v) eq 'ARRAY';
     return { map { $_ => _mask_all($v->{$_}, $mask) } keys %$v } if ref($v) eq 'HASH';
-    # 空・EDF+ の 'X'・匿名化済みのものはそのまま
+    # empty values, the 'X' of EDF+ and already anonymized values stay as they are
     return $v if !defined $v || ref $v || $v =~ m{^\s*(?:x|n/?a|anon\w*|[#*]+(?:\s+[#*]+)*)?\s*$}i;
     return $mask;
 }
 
-# subject・patient の文字列。EDF+ の形 'code sex birthdate name' なら欄ごとに伏せる。番号に見えるもの
-# (数字を含み空白が無い)は番号、それ以外は名前かもしれないものとして扱う
+# A subject or patient string. The EDF+ form 'code sex birthdate name' is masked field by field. What looks like a
+# code (has a digit and no space) is taken as a code, anything else as a possible name
 sub _private_subject {
     my ($v, $keep, $patient) = @_;
     my $code = sub {
@@ -604,7 +605,7 @@ sub _private_subject {
     return $keep->{name} ? $v : _mask_all($v, $MASK{name});
 }
 
-# 値を JSON で書けないときはその理由、書けるときは undef
+# The reason why a value cannot be written as JSON, or undef if it can
 sub _not_json {
     my ($v, $depth) = (@_, 0);
     return undef unless defined $v;
@@ -617,12 +618,12 @@ sub _not_json {
     return undef if JSON::PP::is_bool($v);
     return 'it is an ndarray (use ->sclr or ->unpdl)' if $r && eval { $v->isa('PDL') };
     return "it is a $r reference" if $r;
-    # 数の NaN・inf は引用符の付かない nan・inf になり、JSON として正しくない(文字列の 'NaN' は書ける)
+    # a numeric NaN or inf becomes an unquoted nan or inf, which is not valid JSON (the string 'NaN' can be written)
     return 'it is NaN or infinite' if JSON::PP->new->allow_nonref->encode($v) =~ /^-?(?:nan|inf)/i;
     return undef;
 }
 
-# _odometer(\@n, $cb): 添字の組を、PDL の dim 0 が一番速く回る順に $cb->(\@idx) に渡す(0 次元なら [] を 1 回)
+# _odometer(\@n, $cb): calls $cb->(\@idx) for every index, PDL dim 0 fastest (with 0 dims, once with [])
 sub _odometer {
     my ($n, $cb) = @_;
     my $nd = @$n;
@@ -639,21 +640,21 @@ sub _odometer {
     }
 }
 
-# 添字 $idx(PDL の次元の順)のチャンクを符号化したバイト列。配列の外にある、または skip で fill だけなら undef
+# Encoded bytes of the chunk at $idx (PDL dim order). undef if it is outside the array, or only fill_value with skip
 sub _encode_chunk {
     my ($self, $x, $idx, $pc, $pd, $fillchunk, $orders, $skip) = @_;
     my $nd = @$pd;
     my (@sl, $edge);
     for my $d (0 .. $nd - 1) {
         my $s = $idx->[$d] * $pc->[$d];
-        return undef if $s >= $pd->[$d];    # シャードの中で配列の外に出た内側のチャンク
+        return undef if $s >= $pd->[$d];    # an inner chunk of the shard that is outside the array
         my $e = $s + $pc->[$d] - 1;
         if ($e >= $pd->[$d]) { $e = $pd->[$d] - 1; $edge = 1 }
         push @sl, "$s:$e";
     }
     my $part = $nd ? $x->slice(join ',', @sl) : $x;
     my ($c, $fresh);
-    if ($edge) {    # 端の欠けたチャンクは fill_value で埋めた全体の大きさで書く
+    if ($edge) {    # a partial edge chunk is written at full size, padded with fill_value
         $c = $fillchunk->copy;
         $c->slice(join ',', map { "0:" . ($part->dim($_) - 1) } 0 .. $nd - 1) .= $part;
         $fresh = 1;
@@ -666,18 +667,18 @@ sub _encode_chunk {
         $c = $c->reorder(map { $k - 1 - $ord->[$k - 1 - $_] } 0 .. $k - 1);
         $fresh = 0;
     }
-    $c = $c->copy unless $fresh;    # スライスのままではバイト列を取れない
+    $c = $c->copy unless $fresh;    # the bytes cannot be taken from a slice as it is
     return PDL::IO::Zarr::Codec::encode_bytes($self->{bb}, _to_bytes($c, $self->{meta}, $self->{endian}));
 }
 
 sub _all_equal {
     my ($c, $f) = @_;
     my $eq = ($c == $f);
-    $eq = $eq | (($c != $c) & ($f != $f)) unless $c->type->integer;    # NaN の fill_value
+    $eq = $eq | (($c != $c) & ($f != $f)) unless $c->type->integer;    # for a fill_value of NaN
     return $eq->min->sclr ? 1 : 0;
 }
 
-# 既定のチャンク: 最後の次元(脳波の (ch, 時間) なら時間)を約 256 KiB ごとに切り、ほかの次元は全体
+# Default chunks: the last dim (time, for EEG of dims (ch, time)) cut into about 256 KiB, the other dims whole
 sub _default_chunks {
     my ($x) = @_;
     my @d = $x->dims;
@@ -690,13 +691,13 @@ sub _default_chunks {
     return (@d[0 .. $#d - 1], $len);
 }
 
-# ---------------------------------------------------------------- 関数
+# ---------------------------------------------------------------- functions
 
 sub rzarr {
     my ($path, $spec) = @_;
     my $z = __PACKAGE__->open($path);
     my $x = $z->read($spec);
-    # attributes をそのままヘッダにする(FITS のキーなら PDL::Transform の t_fits などがそのまま使える)
+    # The attributes become the header as they are (with FITS keys, t_fits of PDL::Transform and others can use it)
     $x->sethdr({ %{ $z->attributes },
                  zarr => { attributes => $z->attributes, dimension_names => [$z->dimension_names],
                            chunks => [$z->chunk_dims], shards => [$z->shard_dims] } });

@@ -1,7 +1,7 @@
 package PDL::IO::Zarr::Meta;
 
-# Zarr v3 の配列のメタデータ(zarr.json)の読み書きと、チャンクのキーの組み立て。
-# PDL に依存しない(ファイルの層)。形・チャンクの形はすべて Zarr の向き(C 順)で持つ。
+# Reads and writes the metadata of a Zarr v3 array (zarr.json), and builds chunk keys.
+# Does not depend on PDL (the file layer). Shapes and chunk shapes are all kept in Zarr order (C order).
 
 use strict;
 use warnings;
@@ -10,7 +10,7 @@ use JSON::PP ();
 
 our $VERSION = '0.04';
 
-# data_type => [PDL の型の名前, 1 要素のバイト数, 成分の数(複素数は 2)]
+# data_type => [name of the PDL type, bytes per element, number of components (2 for complex)]
 our %DTYPE = (
     bool       => ['byte',      1, 1],
     int8       => ['sbyte',     1, 1],
@@ -27,15 +27,15 @@ our %DTYPE = (
     complex128 => ['cdouble',  16, 2],
 );
 
-# PDL の型の名前 => data_type(書き込みで使う。byte は uint8)
+# name of the PDL type => data_type (used in writing; byte is uint8)
 our %DTYPE_OF_PDL = map { $DTYPE{$_}[0] => $_ } grep { $_ ne 'bool' } keys %DTYPE;
 
-# 非 ASCII の文字は \uXXXX で書く(zarr-python と同じ。文字コードに左右されない)
+# non-ASCII characters are written as \uXXXX (as zarr-python does; independent of the character encoding)
 sub json { JSON::PP->new->canonical->pretty->allow_nonref->ascii }
 
-# 文字列の値とキーを文字の列にそろえる。'use utf8' の無いスクリプトの 'µV' は UTF-8 のバイト列なので、
-# 非 ASCII を含み UTF-8 として正しいバイト列は文字に直す。'use utf8' の下の 'µV'(\xB5)は UTF-8 として
-# 正しくないので、そのまま文字として扱われる。数はそのまま返す(写しで調べ、数を文字列に変えない)
+# Makes string values and keys character strings. In a script without 'use utf8', a micro sign is UTF-8 bytes, so
+# a byte string that has non-ASCII and is valid UTF-8 is decoded. Under 'use utf8' a micro sign (\xB5) is not valid
+# UTF-8, so it is taken as a character as it is. Numbers are returned as they are (tested on a copy, not stringified)
 sub _chars {
     my ($v) = @_;
     return $v unless defined $v;
@@ -44,13 +44,13 @@ sub _chars {
     return $v if ref $v;
     my $c = "$v";
     return $v unless $c =~ /[^\x00-\x7f]/;
-    utf8::decode($c) unless $c =~ /[^\x00-\xff]/;    # UTF-8 として正しくなければ変わらない
+    utf8::decode($c) unless $c =~ /[^\x00-\xff]/;    # unchanged if it is not valid UTF-8
     return $c;
 }
 
-# zarr.json を読む JSON のデコーダ。Cpanel::JSON::XS があればそれ(開く時間が約 1/10 になる。
-# 1 時間の配列の 30 秒窓を開いて読む時間のうち約 0.4 ms が JSON::PP の解析だった)、無ければ JSON::PP。
-# 環境変数 PDL_IO_ZARR_JSON=pp で JSON::PP に固定する(テストで両方の経路を通すため)
+# The JSON decoder for zarr.json: Cpanel::JSON::XS if installed (opening takes about 1/10 of the time: of the time to
+# open a 1 h array and read a 30 s window, about 0.4 ms was parsing in JSON::PP), else JSON::PP.
+# The environment variable PDL_IO_ZARR_JSON=pp forces JSON::PP (so that the tests can take both paths)
 our $JSON_DECODER = do {
     my $pp = ($ENV{PDL_IO_ZARR_JSON} // '') eq 'pp';
     (!$pp && eval { require Cpanel::JSON::XS; 1 })
@@ -66,15 +66,15 @@ sub _is_uint_list {
     1;
 }
 
-# parse($json_text) -> 検査済みのハッシュ
-#   shape, chunk_shape(C 順の配列)、data_type、pdl_type、itemsize、ncomp、
-#   key_name('default' か 'v2')、separator、fill_value(zarr.json の値のまま)、
-#   codecs(zarr.json の配列のまま)、dimension_names(C 順、無ければ undef)、attributes
+# parse($json_text) -> checked hash
+#   shape, chunk_shape (arrays in C order), data_type, pdl_type, itemsize, ncomp,
+#   key_name ('default' or 'v2'), separator, fill_value (the value in zarr.json as it is),
+#   codecs (the array in zarr.json as it is), dimension_names (C order, undef if absent), attributes
 sub parse {
     my ($text, $where) = @_;
     $where //= 'zarr.json';
-    # ファイルのバイト列(UTF-8)を文字にする。0.03 までが 'use utf8' の下の 'µV' を 1 バイトで書いた、
-    # UTF-8 として正しくないファイルは変わらず、そのまま読める
+    # Decode the bytes of the file (UTF-8) to characters. Versions up to 0.03 wrote a micro sign under 'use utf8' as one byte;
+    # such a file is not valid UTF-8, stays unchanged here and can still be read
     utf8::decode($text);
     my $m = eval { $JSON_DECODER->decode($text) };
     croak "$where: not valid JSON: $@" unless ref($m) eq 'HASH';
@@ -127,7 +127,7 @@ sub parse {
     };
 }
 
-# to_json(%a) -> zarr.json の文字列。shape・chunk_shape・dimension_names は C 順で渡す
+# to_json(%a) -> the text of zarr.json. shape, chunk_shape and dimension_names are given in C order
 sub to_json {
     my (%a) = @_;
     my %m = (
@@ -146,7 +146,7 @@ sub to_json {
     return json()->encode(\%m);
 }
 
-# chunk_key($meta, @idx) -> 'c/0/3'('default')、'0.3'('v2')。@idx は C 順
+# chunk_key($meta, @idx) -> 'c/0/3' ('default'), '0.3' ('v2'). @idx is in C order
 sub chunk_key {
     my ($m, @idx) = @_;
     if ($m->{key_name} eq 'v2') {
@@ -164,7 +164,7 @@ sub _float_from_json {
     return $NAN  if $v eq 'NaN';
     return $INF  if $v eq 'Infinity';
     return -$INF if $v eq '-Infinity';
-    if ($v =~ /^0x([0-9a-fA-F]+)$/) {     # ビット列で書いた値
+    if ($v =~ /^0x([0-9a-fA-F]+)$/) {     # a value written as its bits
         my $hex = $1;
         croak "$where: fill_value $v has the wrong number of hex digits" unless length($hex) == 2 * $size;
         return unpack('f>', pack('H*', $hex)) if $size == 4;
@@ -173,7 +173,7 @@ sub _float_from_json {
     croak "$where: cannot read fill_value '$v'";
 }
 
-# decode_fill($meta) -> 実数は数 1 つ、複素数は [実部, 虚部]
+# decode_fill($meta) -> one number for real types, [re, im] for complex
 sub decode_fill {
     my ($m, $where) = @_;
     $where //= 'zarr.json';
@@ -185,7 +185,7 @@ sub decode_fill {
     }
     if ($dt =~ /^u?int/) {
         croak "$where: fill_value '$v' is not an integer" unless !ref $v && $v =~ /^-?\d+$/;
-        return $v;    # 64 ビットの整数を丸めないように文字列のまま返す
+        return $v;    # returned as a string, so that a 64-bit integer is not rounded
     }
     my $half = $m->{itemsize} / $m->{ncomp};
     if ($m->{ncomp} == 2) {
@@ -203,7 +203,7 @@ sub _float_to_json {
     return 0.0 + $x;
 }
 
-# encode_fill($data_type, $value) -> zarr.json に書く値
+# encode_fill($data_type, $value) -> the value to write in zarr.json
 sub encode_fill {
     my ($dt, $v) = @_;
     $v //= 0;
@@ -211,7 +211,7 @@ sub encode_fill {
     if ($dt =~ /^u?int/) {
         croak "fill_value '$v' is not an integer" unless $v =~ /^-?\d+$/;
         return 0 + $v if length($v) < 16;
-        return $v =~ /^-/ ? -(0 + substr($v, 1)) : 0 + $v;   # JSON::PP は大きな整数を数として書く
+        return $v =~ /^-/ ? -(0 + substr($v, 1)) : 0 + $v;   # JSON::PP writes big integers as numbers
     }
     if ($dt =~ /^complex/) {
         my ($re, $im) = ref($v) eq 'ARRAY' ? @$v : ($v, 0);

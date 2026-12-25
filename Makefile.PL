@@ -1,6 +1,7 @@
 use strict;
 use warnings;
 use ExtUtils::MakeMaker;
+use PDL::Core::Dev;
 
 # recommended modules: everything else works without them
 my @missing = grep { my $m = $_->[0]; !eval "require $m; 1" } (
@@ -14,6 +15,12 @@ if (@missing) {
         "PDL::IO::Zarr works without them. To install: cpan @{[map { $_->[0] } @missing]}\n\n";
 }
 
+# register the functions for help and apropos of the PDL shell (PDL 2.105 or later)
+{
+    package MY;
+    sub postamble { PDL::Core::Dev->can('pdldoc_add') ? PDL::Core::Dev::pdldoc_add() : '' }
+}
+
 WriteMakefile(
     NAME             => 'PDL::IO::Zarr',
     AUTHOR           => 'goosh_cpan <goosh@cpan.org>',
@@ -21,6 +28,10 @@ WriteMakefile(
     ABSTRACT_FROM    => 'lib/PDL/IO/Zarr.pm',
     LICENSE          => 'perl_5',
     MIN_PERL_VERSION => '5.016',
+    CONFIGURE_REQUIRES => {
+        'ExtUtils::MakeMaker'  => 0,
+        'PDL'                  => '2.094',
+    },
     PREREQ_PM        => {
         'PDL'                  => '2.094',    # Test::PDL is bundled from 2.094
         'JSON::PP'             => 0,
@@ -46,6 +57,7 @@ WriteMakefile(
         resources => {
             repository => { type => 'git', url => 'https://github.com/goosh-gh/PDL-IO-Zarr.git',
                             web => 'https://github.com/goosh-gh/PDL-IO-Zarr' },
+            bugtracker => { web => 'https://github.com/goosh-gh/PDL-IO-Zarr/issues' },
         },
     },
     clean => { FILES => 'PDL-IO-Zarr-*' },

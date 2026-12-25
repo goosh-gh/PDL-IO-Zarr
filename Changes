@@ -1,5 +1,12 @@
 Revision history for PDL::IO::Zarr
 
+0.041  2026-12-25
+    - rzarr and wzarr are registered for help and apropos of the PDL shell (PDL 2.105 or later).
+      Makefile.PL uses PDL::Core::Dev, so PDL is also needed to configure.
+    - POD of rzarr and wzarr: a one-line description, and the arguments below the heading.
+    - Bug tracker in the metadata.
+    - Comments in lib/ are in English.
+
 0.04  2026-12-23
     - wzarr writes the header of the ndarray (hdr) as attributes, and rzarr makes the attributes
       the header, so units and FITS keywords are kept and t_fits of PDL::Transform works on what

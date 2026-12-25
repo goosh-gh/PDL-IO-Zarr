@@ -22,7 +22,7 @@ use PDL::IO::Zarr::Codec;
 use PDL::IO::Zarr::Store;
 use Exporter 'import';
 
-our $VERSION = '0.04';
+our $VERSION = '0.041';
 our @EXPORT_OK = qw(rzarr wzarr);
 our %EXPORT_TAGS = (Func => \@EXPORT_OK);
 
@@ -772,19 +772,35 @@ L<PDL::IO::Zarr::Meta>, L<PDL::IO::Zarr::Codec> and L<PDL::IO::Zarr::Store>.
 
 =head1 FUNCTIONS
 
-=head2 rzarr($path [, $range])
+=head2 rzarr
 
-Reads an array. C<$range> uses part of the PDL slice syntax, comma-separated in PDL dim order:
+=for ref
+
+Read a Zarr v3 array, whole or a range of it, into an ndarray.
+
+  my $x = rzarr($path);
+  my $x = rzarr($path, $range);
+
+Only the chunks inside the range are read. C<$range> uses part of the PDL slice syntax, comma-separated in PDL dim order:
 C<':'>, C<'a:b'>, C<'a:'>, C<':b'>, C<'a'>, C<'(a)'> (drops the dim); negative indices count
 from the end; dims not given are read whole. It may also be an array ref of C<[lo, hi]> pairs
-(C<undef> for a whole dim). Only the chunks inside the range are read.
+(C<undef> for a whole dim).
 
 The attributes of the array become the header of the result (C<< $x->hdr->{units} >>), and
 C<< hdr->{zarr} >> holds what the file says: C<attributes>, C<dimension_names>, C<chunks> and
 C<shards> (PDL dim order; C<chunks> is the inner chunk of a sharded array, C<shards> is empty
 for an unsharded one). See L</HEADERS AND UNITS>.
 
-=head2 wzarr($pdl, $path, %opt)
+=head2 wzarr
+
+=for ref
+
+Write an ndarray as a Zarr v3 array, in chunks and optionally shards.
+
+  wzarr($pdl, $path);
+  wzarr($pdl, $path, %opt);
+
+The options are:
 
   chunks           chunk size in PDL dim order. Default: the last dim cut into pieces of
                    about 256 KiB, the other dims whole

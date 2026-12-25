@@ -9,7 +9,7 @@ use Carp qw(croak);
 use File::Path qw(make_path remove_tree);
 use File::Spec;
 
-our $VERSION = '0.04';
+our $VERSION = '0.041';
 
 sub new {
     my ($class, $root) = @_;

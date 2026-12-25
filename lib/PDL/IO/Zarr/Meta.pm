@@ -8,7 +8,7 @@ use warnings;
 use Carp qw(croak);
 use JSON::PP ();
 
-our $VERSION = '0.04';
+our $VERSION = '0.041';
 
 # data_type => [name of the PDL type, bytes per element, number of components (2 for complex)]
 our %DTYPE = (

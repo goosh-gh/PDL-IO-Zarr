@@ -374,6 +374,7 @@ t/data/zstd_checksum.zarr/c/2/0
 t/data/zstd_checksum.zarr/c/2/1
 t/data/zstd_checksum.zarr/c/2/2
 t/data/zstd_checksum.zarr/zarr.json
+t/pdldoc.t
 t/zarr_python_check.py
 tools/hdf5_reference_check.py
 tools/make_zarr_fixtures.py

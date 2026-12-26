@@ -10,7 +10,7 @@ use Carp qw(croak);
 use IO::Compress::Gzip qw(gzip $GzipError);
 use Compress::Zlib ();
 
-our $VERSION = '0.041';
+our $VERSION = '0.042';
 
 my %AA = map { $_ => 1 } qw(transpose);
 my %AB = map { $_ => 1 } qw(bytes);

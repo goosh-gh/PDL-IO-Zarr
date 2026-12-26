@@ -3,7 +3,7 @@
 Read and write [Zarr](https://zarr.dev/) format 3 arrays as PDL ndarrays, in the layout
 that Python's zarr 3.x writes and reads. Pure Perl/PDL.
 
-Version: 0.041 (`$PDL::IO::Zarr::VERSION`).
+Version: 0.042 (`$PDL::IO::Zarr::VERSION`).
 
 ```perl
 use PDL;

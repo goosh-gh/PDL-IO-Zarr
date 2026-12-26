@@ -1,5 +1,10 @@
 Revision history for PDL::IO::Zarr
 
+0.042  2026-12-26
+    - POD: each method has its own heading and a one-line description, so help and apropos of the
+      PDL shell find them.
+    - t/pdldoc.t: every public function has a description for pdldoc.
+
 0.041  2026-12-25
     - rzarr and wzarr are registered for help and apropos of the PDL shell (PDL 2.105 or later).
       Makefile.PL uses PDL::Core::Dev, so PDL is also needed to configure.

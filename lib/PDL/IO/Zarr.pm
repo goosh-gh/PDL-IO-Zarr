@@ -22,7 +22,7 @@ use PDL::IO::Zarr::Codec;
 use PDL::IO::Zarr::Store;
 use Exporter 'import';
 
-our $VERSION = '0.041';
+our $VERSION = '0.042';
 our @EXPORT_OK = qw(rzarr wzarr);
 our %EXPORT_TAGS = (Func => \@EXPORT_OK);
 
@@ -901,10 +901,128 @@ paths under other keys, dates of recording, age and sex are written as they are.
 
 =head1 METHODS
 
-C<< PDL::IO::Zarr->open($path) >>, C<read($range)>, C<dims>, C<chunk_dims> (the inner chunk when
-sharded), C<shard_dims> (empty when not sharded),
-C<dimension_names>, C<type>, C<data_type>, C<attributes>, C<fill_value>, C<codecs>, C<path>.
-C<< PDL::IO::Zarr->write($pdl, $path, %opt) >> is C<wzarr> returning the opened object.
+=head2 open
+
+=for ref
+
+Open a Zarr v3 array for reading and return an object.
+
+  my $z = PDL::IO::Zarr->open($path);
+
+Only F<zarr.json> is read. Dies when C<$path> holds no Zarr v3 array, or one that this module
+cannot read.
+
+=head2 read
+
+=for ref
+
+Read the array of the object, whole or a range of it, into an ndarray.
+
+  my $x = $z->read;
+  my $x = $z->read($range);
+
+C<$range> is that of L</rzarr>. The header of the result is empty; the attributes are in
+L</attributes>.
+
+=head2 write
+
+=for ref
+
+Write an ndarray as a Zarr v3 array and return the object, as from C<open>.
+
+  my $z = PDL::IO::Zarr->write($pdl, $path);
+  my $z = PDL::IO::Zarr->write($pdl, $path, %opt);
+
+The options are those of L</wzarr>.
+
+=head2 dims
+
+=for ref
+
+The dims of the Zarr array, as a list in PDL dim order.
+
+  my @dims = $z->dims;
+
+=head2 chunk_dims
+
+=for ref
+
+The chunk size of the Zarr array, as a list in PDL dim order.
+
+  my @chunk = $z->chunk_dims;
+
+For a sharded array this is the inner chunk, the unit of reading.
+
+=head2 shard_dims
+
+=for ref
+
+The shard size of the Zarr array, as a list in PDL dim order; empty when it is not sharded.
+
+  my @shard = $z->shard_dims;
+
+=head2 dimension_names
+
+=for ref
+
+The dimension names of the Zarr array, as a list in PDL dim order; empty when it has none.
+
+  my @names = $z->dimension_names;
+
+A dim without a name is C<undef>.
+
+=head2 type
+
+=for ref
+
+The PDL type of the ndarrays read from the Zarr array.
+
+  my $type = $z->type;     # a PDL::Type, such as float
+
+=head2 data_type
+
+=for ref
+
+The Zarr data type of the array, as written in F<zarr.json>.
+
+  my $dt = $z->data_type;  # 'float32'
+
+=head2 attributes
+
+=for ref
+
+The attributes of the Zarr array, as a hash ref.
+
+  my $units = $z->attributes->{units};
+
+=head2 fill_value
+
+=for ref
+
+The value that chunks with no file read as.
+
+  my $fill = $z->fill_value;
+
+A number, or C<[re, im]> for a complex array.
+
+=head2 codecs
+
+=for ref
+
+The codec list of the Zarr array, as an array ref in the F<zarr.json> form.
+
+  print join(' ', map { $_->{name} } @{ $z->codecs }), "\n";    # bytes gzip
+
+For a sharded array it has one entry, C<sharding_indexed>, and the codecs of the inner chunks
+are in its C<configuration>.
+
+=head2 path
+
+=for ref
+
+The path of the Zarr array, as given to C<open> or C<write>.
+
+  my $path = $z->path;
 
 =head1 SEE ALSO
 
